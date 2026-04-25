@@ -1,25 +1,14 @@
 """
 replicator/main.py
 ------------------
-Cloud Function entry point for cross-region Firestore replication.
+Cloud Function entry point for one-way cross-region Firestore replication.
 
-Deployed TWICE per environment:
-  forward:  primary (asia-south1) -> DR (asia-south2)  -- always on, max-instances=100
-  reverse:  DR (asia-south2) -> primary (asia-south1)  -- active during rollback, max-instances=1
+Deployed ONCE: primary DB -> replica DB.
+After cutover, tear down and redeploy in the opposite direction.
 
 Environment variables (set via --set-env-vars on deploy):
-  GCP_PROJECT    GCP project ID
-  DEST_DB        Target Firestore database name
-  SOURCE_REGION  "south1" or "south2" -- used for loop prevention
-
-Loop prevention:
-  Every replicated document gets _dr_source_region stamped.
-  If incoming event has _dr_source_region != SOURCE_REGION, skip it.
-
-Key fix:
-  proto-plus does not expose WhichOneof(). Must use ._pb to access raw
-  protobuf before calling WhichOneof("value_type"). Without this, the
-  replicator crashes silently on every invocation and copies zero data.
+  GCP_PROJECT          GCP project ID (required)
+  DEST_DB              Target Firestore database name (required)
 """
 import os
 import logging
@@ -32,13 +21,9 @@ from google.events.cloud import firestore as firestore_events
 _LOG = logging.getLogger("dr_replicator")
 _LOG.setLevel(logging.INFO)
 
-PROJECT_ID    = os.environ["GCP_PROJECT"]
-DEST_DB       = os.environ["DEST_DB"]
-SOURCE_REGION = os.environ["SOURCE_REGION"]
+PROJECT_ID = os.environ["GCP_PROJECT"]
+DEST_DB    = os.environ["DEST_DB"]
 
-# Collections that must NEVER be replicated.
-# _dr_* are infrastructure probe/config collections.
-# Replicating them would cause infinite loops or break the cutover mechanism.
 _SKIP_COLLECTIONS = {
     "_dr_probes",
     "_dr_probes_app",
@@ -57,14 +42,10 @@ def _client() -> firestore.Client:
     return _dest
 
 
-def _should_skip(doc_path: str, data: dict | None) -> tuple[bool, str]:
+def _should_skip(doc_path: str) -> tuple[bool, str]:
     top = doc_path.split("/", 1)[0]
     if top in _SKIP_COLLECTIONS:
         return True, "collection_blocklisted"
-    if data is not None:
-        origin = data.get("_dr_source_region")
-        if origin and origin != SOURCE_REGION:
-            return True, f"already_replicated_from_{origin}"
     return False, ""
 
 
@@ -78,28 +59,16 @@ def replicate(cloud_event: CloudEvent) -> None:
     doc_path = resource.split("/documents/", 1)[1]
     dest_ref = _client().document(doc_path)
 
-    # Deletion
+    skip, reason = _should_skip(doc_path)
+    if skip:
+        _LOG.info("skip path=%s reason=%s", doc_path, reason)
+        return
+
     if not payload.value.name:
-        skip, reason = _should_skip(doc_path, None)
-        if skip:
-            _LOG.info("skip_delete path=%s reason=%s", doc_path, reason)
-            return
         dest_ref.delete()
         _LOG.info("delete path=%s", doc_path)
         return
 
-    # Upsert
     data = decode_dict(payload.value._pb.fields, _client())
-    skip, reason = _should_skip(doc_path, data)
-    if skip:
-        _LOG.info("skip_upsert path=%s reason=%s", doc_path, reason)
-        return
-
-    data["_dr_source_region"] = SOURCE_REGION
-    data["_dr_replicated_at"] = firestore.SERVER_TIMESTAMP
-    data["_dr_source_commit"] = (
-        payload.value.update_time.ToJsonString()
-        if payload.value.update_time else None
-    )
     dest_ref.set(data, merge=False)
-    _LOG.info("upsert path=%s source=%s", doc_path, SOURCE_REGION)
+    _LOG.info("upsert path=%s", doc_path)
