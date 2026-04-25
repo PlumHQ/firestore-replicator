@@ -9,6 +9,8 @@ After cutover, tear down and redeploy in the opposite direction.
 Environment variables (set via --set-env-vars on deploy):
   GCP_PROJECT          GCP project ID (required)
   DEST_DB              Target Firestore database name (required)
+  SKIP_COLLECTIONS     Comma-separated top-level collections to exclude (optional)
+  LOG_LEVEL            DEBUG | INFO | WARNING | ERROR (optional, default: INFO)
 """
 import os
 import logging
@@ -19,17 +21,13 @@ from google.cloud.firestore_v1._helpers import decode_dict
 from google.events.cloud import firestore as firestore_events
 
 _LOG = logging.getLogger("dr_replicator")
-_LOG.setLevel(logging.INFO)
+_LOG.setLevel(getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO))
 
 PROJECT_ID = os.environ["GCP_PROJECT"]
 DEST_DB    = os.environ["DEST_DB"]
 
 _SKIP_COLLECTIONS = {
-    "_dr_probes",
-    "_dr_probes_app",
-    "_dr_config",
-    "_dr_probe_stg",
-    "dr_replication_log",
+    c.strip() for c in os.environ.get("SKIP_COLLECTIONS", "").split(",") if c.strip()
 }
 
 _dest: firestore.Client | None = None
