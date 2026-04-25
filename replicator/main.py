@@ -61,12 +61,27 @@ def replicate(cloud_event: CloudEvent) -> None:
 
     skip, reason = _should_skip(doc_path)
     if skip:
-        _LOG.info("skip path=%s reason=%s", doc_path, reason)
+        _LOG.debug("skip path=%s reason=%s", doc_path, reason)
         return
 
     if not payload.value.name:
-        dest_ref.delete()
-        _LOG.info("delete path=%s", doc_path)
+        @firestore.transactional
+        def _txn_delete(txn, ref, del_ts):
+            snap = ref.get(transaction=txn)
+            if not snap.exists:
+                return "already_gone"
+            existing_ts = snap.to_dict().get(_SOURCE_TS_FIELD)
+            if existing_ts and existing_ts > del_ts:
+                return "skip_stale"
+            txn.delete(ref)
+            return "deleted"
+
+        txn = _client().transaction()
+        result = _txn_delete(txn, dest_ref, firestore.SERVER_TIMESTAMP)
+        if result == "skip_stale":
+            _LOG.info("skip-stale-delete path=%s (replica has newer write)", doc_path)
+        else:
+            _LOG.info("delete path=%s result=%s", doc_path, result)
         return
 
     source_ts = payload.value.update_time
