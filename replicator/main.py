@@ -26,9 +26,10 @@ _LOG.setLevel(getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logg
 PROJECT_ID = os.environ["GCP_PROJECT"]
 DEST_DB    = os.environ["DEST_DB"]
 
-_SKIP_COLLECTIONS = {
+_SKIP_COLLECTIONS = {_META_COLLECTION}
+_SKIP_COLLECTIONS.update(
     c.strip() for c in os.environ.get("SKIP_COLLECTIONS", "").split(",") if c.strip()
-}
+)
 
 _META_COLLECTION = "_replicator_metadata"
 
