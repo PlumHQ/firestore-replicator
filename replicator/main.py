@@ -30,8 +30,6 @@ _SKIP_COLLECTIONS = {
     c.strip() for c in os.environ.get("SKIP_COLLECTIONS", "").split(",") if c.strip()
 }
 
-_SOURCE_TS_FIELD = "_dr_source_ts"
-
 _dest: firestore.Client | None = None
 
 
@@ -72,37 +70,14 @@ def replicate(cloud_event: CloudEvent) -> None:
             snap = ref.get(transaction=txn)
             if not snap.exists:
                 return "already_gone"
-            existing_ts = snap.to_dict().get(_SOURCE_TS_FIELD)
-            if existing_ts and existing_ts > del_ts:
-                return "skip_stale"
             txn.delete(ref)
             return "deleted"
 
         txn = _client().transaction()
         result = _txn_delete(txn, dest_ref, delete_ts)
-        if result == "skip_stale":
-            _LOG.info("skip-stale-delete path=%s (replica has newer write)", doc_path)
-        else:
-            _LOG.info("delete path=%s result=%s", doc_path, result)
+        _LOG.info("delete path=%s result=%s", doc_path, result)
         return
 
-    source_ts = payload.value.update_time
     data = decode_dict(payload.value._pb.fields, _client())
-    data[_SOURCE_TS_FIELD] = source_ts
-
-    @firestore.transactional
-    def _txn_write(txn, ref, incoming_ts, incoming_data):
-        snap = ref.get(transaction=txn)
-        if snap.exists:
-            existing_ts = snap.to_dict().get(_SOURCE_TS_FIELD)
-            if existing_ts and existing_ts >= incoming_ts:
-                _LOG.info("skip-stale path=%s existing=%s incoming=%s",
-                          doc_path, existing_ts, incoming_ts)
-                return False
-        txn.set(ref, incoming_data)
-        return True
-
-    txn = _client().transaction()
-    written = _txn_write(txn, dest_ref, source_ts, data)
-    if written:
-        _LOG.info("upsert path=%s", doc_path)
+    dest_ref.set(data)
+    _LOG.info("upsert path=%s", doc_path)
