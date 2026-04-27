@@ -30,6 +30,8 @@ _SKIP_COLLECTIONS = {
     c.strip() for c in os.environ.get("SKIP_COLLECTIONS", "").split(",") if c.strip()
 }
 
+_META_COLLECTION = "_replicator_metadata"
+
 _dest: firestore.Client | None = None
 
 
@@ -38,6 +40,10 @@ def _client() -> firestore.Client:
     if _dest is None:
         _dest = firestore.Client(project=PROJECT_ID, database=DEST_DB)
     return _dest
+
+
+def _meta_ref(doc_path: str):
+    return _client().collection(_META_COLLECTION).document(doc_path)
 
 
 def _should_skip(doc_path: str) -> tuple[bool, str]:
@@ -56,6 +62,7 @@ def replicate(cloud_event: CloudEvent) -> None:
     resource = payload.value.name or payload.old_value.name
     doc_path = resource.split("/documents/", 1)[1]
     dest_ref = _client().document(doc_path)
+    meta_ref = _meta_ref(doc_path)
 
     skip, reason = _should_skip(doc_path)
     if skip:
@@ -66,18 +73,45 @@ def replicate(cloud_event: CloudEvent) -> None:
         delete_ts = payload.old_value.update_time
 
         @firestore.transactional
-        def _txn_delete(txn, ref, del_ts):
-            snap = ref.get(transaction=txn)
-            if not snap.exists:
-                return "already_gone"
-            txn.delete(ref)
-            return "deleted"
+        def _txn_delete(txn, ref, m_ref, del_ts):
+            meta_snap = m_ref.get(transaction=txn)
+            if meta_snap.exists:
+                existing_ts = meta_snap.to_dict().get("latest_ts")
+                if existing_ts and existing_ts > del_ts:
+                    return "skip_stale"
+
+            doc_snap = ref.get(transaction=txn)
+            if doc_snap.exists:
+                txn.delete(ref)
+
+            txn.set(m_ref, {"latest_ts": del_ts})
+            return "deleted" if doc_snap.exists else "already_gone"
 
         txn = _client().transaction()
-        result = _txn_delete(txn, dest_ref, delete_ts)
-        _LOG.info("delete path=%s result=%s", doc_path, result)
+        result = _txn_delete(txn, dest_ref, meta_ref, delete_ts)
+        if result == "skip_stale":
+            _LOG.info("skip-stale-delete path=%s (metadata has newer ts)", doc_path)
+        else:
+            _LOG.info("delete path=%s result=%s", doc_path, result)
         return
 
+    source_ts = payload.value.update_time
     data = decode_dict(payload.value._pb.fields, _client())
-    dest_ref.set(data)
-    _LOG.info("upsert path=%s", doc_path)
+
+    @firestore.transactional
+    def _txn_write(txn, ref, m_ref, incoming_ts, incoming_data):
+        meta_snap = m_ref.get(transaction=txn)
+        if meta_snap.exists:
+            existing_ts = meta_snap.to_dict().get("latest_ts")
+            if existing_ts and existing_ts >= incoming_ts:
+                _LOG.info("skip-stale path=%s existing=%s incoming=%s",
+                          doc_path, existing_ts, incoming_ts)
+                return False
+        txn.set(ref, incoming_data)
+        txn.set(m_ref, {"latest_ts": incoming_ts})
+        return True
+
+    txn = _client().transaction()
+    written = _txn_write(txn, dest_ref, meta_ref, source_ts, data)
+    if written:
+        _LOG.info("upsert path=%s", doc_path)
