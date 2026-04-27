@@ -11,6 +11,41 @@ Environment variables (set via --set-env-vars on deploy):
   DEST_DB              Target Firestore database name (required)
   SKIP_COLLECTIONS     Comma-separated top-level collections to exclude (optional)
   LOG_LEVEL            DEBUG | INFO | WARNING | ERROR (optional, default: INFO)
+
+Deploy command:
+
+  gcloud functions deploy <FUNCTION_NAME> \
+    --gen2 --region=<REGION> --runtime=python311 \
+    --source=./replicator --entry-point=replicate \
+    --trigger-event-filters="type=google.cloud.firestore.document.v1.written" \
+    --trigger-event-filters="database=(default)" \
+    --trigger-event-filters-path-pattern="document=**" \
+    --trigger-location=<REGION> \
+    --set-env-vars='^;;^GCP_PROJECT=<PROJECT_ID>;;DEST_DB=<REPLICA_DB>;;LOG_LEVEL=INFO' \
+    --memory=512Mi --timeout=60s --max-instances=100 --retry \
+    --project=<PROJECT_ID>
+
+Pause (events queue in Pub/Sub):
+
+  gcloud run services update <FUNCTION_NAME> \
+    --region=<REGION> --project=<PROJECT_ID> --scaling=0
+
+Resume:
+
+  gcloud run services update <FUNCTION_NAME> \
+    --region=<REGION> --project=<PROJECT_ID> --scaling=auto
+  gcloud run services update-traffic <FUNCTION_NAME> \
+    --region=<REGION> --project=<PROJECT_ID> --to-latest
+
+Set 7-day retention on the Pub/Sub subscription (Eventarc defaults to 1 day):
+
+  SUB=$(gcloud eventarc triggers describe <TRIGGER_NAME> \
+    --location=<REGION> --project=<PROJECT_ID> \
+    --format="value(transport.pubsub.subscription)")
+  gcloud pubsub subscriptions update "$SUB" \
+    --message-retention-duration=7d --project=<PROJECT_ID>
+
+Full setup procedure: docs/replica-setup.md
 """
 import os
 import base64
