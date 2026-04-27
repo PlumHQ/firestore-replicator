@@ -13,6 +13,7 @@ Environment variables (set via --set-env-vars on deploy):
   LOG_LEVEL            DEBUG | INFO | WARNING | ERROR (optional, default: INFO)
 """
 import os
+import base64
 import logging
 import functions_framework
 from cloudevents.http import CloudEvent
@@ -44,7 +45,8 @@ def _client() -> firestore.Client:
 
 
 def _meta_ref(doc_path: str):
-    return _client().collection(_META_COLLECTION).document(doc_path)
+    doc_id = base64.urlsafe_b64encode(doc_path.encode()).decode()
+    return _client().collection(_META_COLLECTION).document(doc_id)
 
 
 def _should_skip(doc_path: str) -> tuple[bool, str]:
