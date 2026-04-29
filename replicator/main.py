@@ -10,7 +10,6 @@ Environment variables (set via --set-env-vars on deploy):
   GCP_PROJECT          GCP project ID (required)
   DEST_DB              Target Firestore database name (required)
   SKIP_COLLECTIONS     Comma-separated top-level collections to exclude (optional)
-  LOG_LEVEL            DEBUG | INFO | WARNING | ERROR (optional, default: INFO)
 
 Deploy command:
 
@@ -21,7 +20,7 @@ Deploy command:
     --trigger-event-filters="database=(default)" \
     --trigger-event-filters-path-pattern="document=**" \
     --trigger-location=<REGION> \
-    --set-env-vars='^;;^GCP_PROJECT=<PROJECT_ID>;;DEST_DB=<REPLICA_DB>;;LOG_LEVEL=INFO' \
+    --set-env-vars='^;;^GCP_PROJECT=<PROJECT_ID>;;DEST_DB=<REPLICA_DB>' \
     --memory=512Mi --timeout=60s --max-instances=100 --retry \
     --project=<PROJECT_ID>
 
@@ -50,14 +49,14 @@ Full setup procedure: docs/replica-setup.md
 import os
 import base64
 import logging
+import google.cloud.logging
 import functions_framework
 from cloudevents.http import CloudEvent
 from google.cloud import firestore
 from google.cloud.firestore_v1._helpers import decode_dict
 from google.events.cloud import firestore as firestore_events
 
-_LOG = logging.getLogger("dr_replicator")
-_LOG.setLevel(getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO))
+google.cloud.logging.Client().setup_logging()
 
 PROJECT_ID = os.environ["GCP_PROJECT"]
 DEST_DB    = os.environ["DEST_DB"]
@@ -103,7 +102,7 @@ def replicate(cloud_event: CloudEvent) -> None:
 
     skip, reason = _should_skip(doc_path)
     if skip:
-        _LOG.debug("skip path=%s reason=%s", doc_path, reason)
+        logging.debug("skip path=%s reason=%s", doc_path, reason)
         return
 
     if not payload.value.name:
@@ -127,9 +126,9 @@ def replicate(cloud_event: CloudEvent) -> None:
         txn = _client().transaction()
         result = _txn_delete(txn, dest_ref, meta_ref, delete_ts)
         if result == "skip_stale":
-            _LOG.info("skip-stale-delete path=%s (metadata has newer ts)", doc_path)
+            logging.info("skip-stale-delete path=%s (metadata has newer ts)", doc_path)
         else:
-            _LOG.info("delete path=%s result=%s", doc_path, result)
+            logging.info("delete path=%s result=%s", doc_path, result)
         return
 
     source_ts = payload.value.update_time
@@ -141,7 +140,7 @@ def replicate(cloud_event: CloudEvent) -> None:
         if meta_snap.exists:
             existing_ts = meta_snap.to_dict().get("latest_ts")
             if existing_ts and existing_ts >= incoming_ts:
-                _LOG.info("skip-stale path=%s existing=%s incoming=%s",
+                logging.info("skip-stale path=%s existing=%s incoming=%s",
                           doc_path, existing_ts, incoming_ts)
                 return False
         txn.set(ref, incoming_data)
@@ -151,4 +150,4 @@ def replicate(cloud_event: CloudEvent) -> None:
     txn = _client().transaction()
     written = _txn_write(txn, dest_ref, meta_ref, source_ts, data)
     if written:
-        _LOG.info("upsert path=%s", doc_path)
+        logging.info("upsert path=%s", doc_path)
