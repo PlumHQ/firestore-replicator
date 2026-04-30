@@ -49,6 +49,7 @@ Full setup procedure: docs/replica-setup.md
 import os
 import base64
 import logging
+from datetime import datetime
 import google.cloud.logging
 import functions_framework
 from cloudevents.http import CloudEvent
@@ -90,7 +91,13 @@ def _should_skip(doc_path: str) -> tuple[bool, str]:
     return False, ""
 
 
-def _is_stale(txn, m_ref, incoming_ts):
+def _is_stale(txn, doc_path, incoming_ts):
+    """Return True if incoming_ts is stale; otherwise record it as latest.
+
+    Firestore guarantees unique commit timestamps for writes to the same
+    document (serializable isolation by commit time), so strict `>` is safe.
+    """
+    m_ref = _meta_ref(doc_path)
     meta_snap = m_ref.get(transaction=txn)
     if meta_snap.exists:
         existing_ts = meta_snap.to_dict().get("latest_ts")
@@ -105,43 +112,34 @@ def replicate(cloud_event: CloudEvent) -> None:
     payload = firestore_events.DocumentEventData()
     payload._pb.ParseFromString(cloud_event.data)
 
+    commit_ts = datetime.fromisoformat(cloud_event["time"]) # NOTE: cloud_event["time"] was tested to match the commit timestamp of the DB operation
     resource = payload.value.name or payload.old_value.name
     doc_path = resource.split("/documents/", 1)[1]
-    dest_ref = _client().document(doc_path)
-    meta_ref = _meta_ref(doc_path)
 
     skip, reason = _should_skip(doc_path)
     if skip:
         logging.debug("skip path=%s reason=%s", doc_path, reason)
         return
 
-    if not payload.value.name:
-        delete_ts = payload.old_value.update_time
-
+    if not payload.value.name: # delete events come with empty value fields in their payload
         @firestore.transactional
-        def _txn_delete(txn, ref, m_ref, del_ts):
-            if _is_stale(txn, m_ref, del_ts):
-                logging.info("skip-stale-delete path=%s incoming=%s", doc_path, del_ts)
+        def _txn_delete(txn, doc_path, commit_ts):
+            if _is_stale(txn, doc_path, commit_ts):
+                logging.debug("skip-stale-delete path=%s incoming=%s", doc_path, commit_ts)
                 return
-            doc_snap = ref.get(transaction=txn)
-            if doc_snap.exists:
-                txn.delete(ref)
-                logging.info("delete path=%s", doc_path)
-                return
-            logging.warning("delete(already_gone) path=%s", doc_path)
+            txn.delete(_client().document(doc_path))
+            logging.info("delete path=%s", doc_path)
 
-        _txn_delete(_client().transaction(), dest_ref, meta_ref, delete_ts)
+        _txn_delete(_client().transaction(), doc_path, commit_ts)
         return
 
-    source_ts = payload.value.update_time
-    data = decode_dict(payload.value._pb.fields, _client())
-
     @firestore.transactional
-    def _txn_write(txn, ref, m_ref, incoming_ts, incoming_data):
-        if _is_stale(txn, m_ref, incoming_ts):
-            logging.info("skip-stale path=%s incoming=%s", doc_path, incoming_ts)
+    def _txn_upsert(txn, doc_path, commit_ts, incoming_data):
+        if _is_stale(txn, doc_path, commit_ts):
+            logging.debug("skip-stale-upsert path=%s incoming=%s", doc_path, commit_ts)
             return
-        txn.set(ref, incoming_data)
+        txn.set(_client().document(doc_path), incoming_data)
         logging.info("upsert path=%s", doc_path)
 
-    _txn_write(_client().transaction(), dest_ref, meta_ref, source_ts, data)
+    data = decode_dict(payload.value._pb.fields, _client())
+    _txn_upsert(_client().transaction(), doc_path, commit_ts, data)
