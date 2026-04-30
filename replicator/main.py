@@ -112,7 +112,9 @@ def replicate(cloud_event: CloudEvent) -> None:
     payload = firestore_events.DocumentEventData()
     payload._pb.ParseFromString(cloud_event.data)
 
-    commit_ts = datetime.fromisoformat(cloud_event["time"]) # NOTE: cloud_event["time"] was tested to match the commit timestamp of the DB operation
+    # NOTE: cloud_event["time"] was tested to match the commit timestamp of the DB operation
+    commit_ts = datetime.fromisoformat(cloud_event["time"])
+
     resource = payload.value.name or payload.old_value.name
     doc_path = resource.split("/documents/", 1)[1]
 
@@ -121,7 +123,21 @@ def replicate(cloud_event: CloudEvent) -> None:
         logging.debug("skip path=%s reason=%s", doc_path, reason)
         return
 
-    if not payload.value.name: # delete events come with empty value fields in their payload
+    # NOTE: `payload.value.*` is only populated for write operations, its absence indicates a delete operation.
+    if payload.value.name:
+        # Write operation
+        @firestore.transactional
+        def _txn_upsert(txn, doc_path, commit_ts, incoming_data):
+            if _is_stale(txn, doc_path, commit_ts):
+                logging.debug("skip-stale-upsert path=%s incoming=%s", doc_path, commit_ts)
+                return
+            txn.set(_client().document(doc_path), incoming_data)
+            logging.info("upsert path=%s", doc_path)
+
+        data = decode_dict(payload.value._pb.fields, _client())
+        _txn_upsert(_client().transaction(), doc_path, commit_ts, data)
+    else:
+        # Delete operation
         @firestore.transactional
         def _txn_delete(txn, doc_path, commit_ts):
             if _is_stale(txn, doc_path, commit_ts):
@@ -131,15 +147,3 @@ def replicate(cloud_event: CloudEvent) -> None:
             logging.info("delete path=%s", doc_path)
 
         _txn_delete(_client().transaction(), doc_path, commit_ts)
-        return
-
-    @firestore.transactional
-    def _txn_upsert(txn, doc_path, commit_ts, incoming_data):
-        if _is_stale(txn, doc_path, commit_ts):
-            logging.debug("skip-stale-upsert path=%s incoming=%s", doc_path, commit_ts)
-            return
-        txn.set(_client().document(doc_path), incoming_data)
-        logging.info("upsert path=%s", doc_path)
-
-    data = decode_dict(payload.value._pb.fields, _client())
-    _txn_upsert(_client().transaction(), doc_path, commit_ts, data)
