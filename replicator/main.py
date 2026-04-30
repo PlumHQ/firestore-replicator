@@ -122,18 +122,15 @@ def replicate(cloud_event: CloudEvent) -> None:
         def _txn_delete(txn, ref, m_ref, del_ts):
             if _is_stale(txn, m_ref, del_ts):
                 logging.info("skip-stale-delete path=%s incoming=%s", doc_path, del_ts)
-                return "skip_stale"
-
+                return
             doc_snap = ref.get(transaction=txn)
             if doc_snap.exists:
                 txn.delete(ref)
+                logging.info("delete path=%s", doc_path)
+                return
+            logging.warning("delete(already_gone) path=%s", doc_path)
 
-            return "deleted" if doc_snap.exists else "already_gone"
-
-        txn = _client().transaction()
-        result = _txn_delete(txn, dest_ref, meta_ref, delete_ts)
-        if result != "skip_stale":
-            logging.info("delete path=%s result=%s", doc_path, result)
+        _txn_delete(_client().transaction(), dest_ref, meta_ref, delete_ts)
         return
 
     source_ts = payload.value.update_time
@@ -143,11 +140,8 @@ def replicate(cloud_event: CloudEvent) -> None:
     def _txn_write(txn, ref, m_ref, incoming_ts, incoming_data):
         if _is_stale(txn, m_ref, incoming_ts):
             logging.info("skip-stale path=%s incoming=%s", doc_path, incoming_ts)
-            return False
+            return
         txn.set(ref, incoming_data)
-        return True
-
-    txn = _client().transaction()
-    written = _txn_write(txn, dest_ref, meta_ref, source_ts, data)
-    if written:
         logging.info("upsert path=%s", doc_path)
+
+    _txn_write(_client().transaction(), dest_ref, meta_ref, source_ts, data)
