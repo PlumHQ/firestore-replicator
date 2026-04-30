@@ -90,6 +90,16 @@ def _should_skip(doc_path: str) -> tuple[bool, str]:
     return False, ""
 
 
+def _is_stale(txn, m_ref, incoming_ts):
+    meta_snap = m_ref.get(transaction=txn)
+    if meta_snap.exists:
+        existing_ts = meta_snap.to_dict().get("latest_ts")
+        if existing_ts and existing_ts > incoming_ts:
+            return True
+    txn.set(m_ref, {"latest_ts": incoming_ts})
+    return False
+
+
 @functions_framework.cloud_event
 def replicate(cloud_event: CloudEvent) -> None:
     payload = firestore_events.DocumentEventData()
@@ -110,24 +120,19 @@ def replicate(cloud_event: CloudEvent) -> None:
 
         @firestore.transactional
         def _txn_delete(txn, ref, m_ref, del_ts):
-            meta_snap = m_ref.get(transaction=txn)
-            if meta_snap.exists:
-                existing_ts = meta_snap.to_dict().get("latest_ts")
-                if existing_ts and existing_ts > del_ts:
-                    return "skip_stale"
+            if _is_stale(txn, m_ref, del_ts):
+                logging.info("skip-stale-delete path=%s incoming=%s", doc_path, del_ts)
+                return "skip_stale"
 
             doc_snap = ref.get(transaction=txn)
             if doc_snap.exists:
                 txn.delete(ref)
 
-            txn.set(m_ref, {"latest_ts": del_ts})
             return "deleted" if doc_snap.exists else "already_gone"
 
         txn = _client().transaction()
         result = _txn_delete(txn, dest_ref, meta_ref, delete_ts)
-        if result == "skip_stale":
-            logging.info("skip-stale-delete path=%s (metadata has newer ts)", doc_path)
-        else:
+        if result != "skip_stale":
             logging.info("delete path=%s result=%s", doc_path, result)
         return
 
@@ -136,15 +141,10 @@ def replicate(cloud_event: CloudEvent) -> None:
 
     @firestore.transactional
     def _txn_write(txn, ref, m_ref, incoming_ts, incoming_data):
-        meta_snap = m_ref.get(transaction=txn)
-        if meta_snap.exists:
-            existing_ts = meta_snap.to_dict().get("latest_ts")
-            if existing_ts and existing_ts >= incoming_ts:
-                logging.info("skip-stale path=%s existing=%s incoming=%s",
-                          doc_path, existing_ts, incoming_ts)
-                return False
+        if _is_stale(txn, m_ref, incoming_ts):
+            logging.info("skip-stale path=%s incoming=%s", doc_path, incoming_ts)
+            return False
         txn.set(ref, incoming_data)
-        txn.set(m_ref, {"latest_ts": incoming_ts})
         return True
 
     txn = _client().transaction()
