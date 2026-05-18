@@ -79,6 +79,7 @@ def test_insert():
 
     fixed_ts = datetime(2026, 1, 15, 12, 30, 45, 123456, tzinfo=timezone.utc)
     ref_path = primary.collection(COLLECTION).document("ref-target")
+    ref_path_2 = primary.collection(COLLECTION).document("ref-target-2")
 
     test_data = {
         "string":       "replication insert test",
@@ -94,6 +95,9 @@ def test_insert():
         "timestamp_fixed":  fixed_ts,
         "geopoint":     GeoPoint(28.6139, 77.2090),
         "reference":    ref_path,
+        "ref_in_map":   {"inner_ref": ref_path, "label": "nested"},
+        "ref_in_array": [ref_path, ref_path_2],
+        "ref_deep":     {"l1": {"l2": {"deep_ref": ref_path_2}}},
         "bytes_field":  b"\x00\x01\x02\xff\xfe\xfd",
         "array_mixed":  ["text", 123, True, None],
         "array_nested": [{"a": 1}, {"b": 2}],
@@ -135,6 +139,12 @@ def test_insert():
         ("geopoint",        getattr(data.get("geopoint"), "latitude", None) == 28.6139
                             and getattr(data.get("geopoint"), "longitude", None) == 77.2090),
         ("reference",       hasattr(data.get("reference"), "path")),
+        ("ref_in_map",      hasattr(data.get("ref_in_map", {}).get("inner_ref"), "path")
+                            and data["ref_in_map"].get("label") == "nested"),
+        ("ref_in_array",    len(data.get("ref_in_array", [])) == 2
+                            and hasattr(data["ref_in_array"][0], "path")
+                            and hasattr(data["ref_in_array"][1], "path")),
+        ("ref_deep",        hasattr(data.get("ref_deep", {}).get("l1", {}).get("l2", {}).get("deep_ref"), "path")),
         ("bytes",           data.get("bytes_field") == b"\x00\x01\x02\xff\xfe\xfd"),
         ("array_mixed",     data.get("array_mixed") == ["text", 123, True, None]),
         ("array_nested",    data.get("array_nested") == [{"a": 1}, {"b": 2}]),
