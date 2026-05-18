@@ -59,8 +59,9 @@ from google.events.cloud import firestore as firestore_events
 
 google.cloud.logging.Client().setup_logging()
 
-PROJECT_ID = os.environ["GCP_PROJECT"]
-DEST_DB    = os.environ["DEST_DB"]
+PROJECT_ID  = os.environ["GCP_PROJECT"]
+DEST_DB     = os.environ["DEST_DB"]
+_DEST_DB_PREFIX = f"projects/{PROJECT_ID}/databases/{DEST_DB}"
 
 _META_COLLECTION = "_replicator_metadata"
 
@@ -89,6 +90,22 @@ def _should_skip(doc_path: str) -> tuple[bool, str]:
     if top in _SKIP_COLLECTIONS:
         return True, "collection_blocklisted"
     return False, ""
+
+
+def _rewrite_refs(value_pb):
+    """Rewrite reference_value fields in-place to point to the destination database."""
+    which = value_pb.WhichOneof("value_type")
+    if which == "reference_value":
+        ref = value_pb.reference_value
+        docs_idx = ref.find("/documents/")
+        if docs_idx != -1:
+            value_pb.reference_value = _DEST_DB_PREFIX + ref[docs_idx:]
+    elif which == "array_value":
+        for item in value_pb.array_value.values:
+            _rewrite_refs(item)
+    elif which == "map_value":
+        for v in value_pb.map_value.fields.values():
+            _rewrite_refs(v)
 
 
 def _is_stale(txn, doc_path, incoming_ts):
@@ -134,6 +151,8 @@ def replicate(cloud_event: CloudEvent) -> None:
             txn.set(_client().document(doc_path), incoming_data)
             logging.info("upsert path=%s", doc_path)
 
+        for v in payload.value._pb.fields.values():
+            _rewrite_refs(v)
         data = decode_dict(payload.value._pb.fields, _client())
         _txn_upsert(_client().transaction(), doc_path, commit_ts, data)
     else:
