@@ -14,21 +14,30 @@ import time
 import uuid
 import base64
 from datetime import datetime, timezone
+from typing import Callable
 from google.cloud import firestore
 from google.cloud.firestore_v1._helpers import GeoPoint
 
-COLLECTION = "_replication_test"
-POLL_INTERVAL = 0.5
+COLLECTION: str = "_replication_test"
+POLL_INTERVAL: float = 0.5
 
-PROJECT_ID = ""
-PRIMARY_DB = ""
-REPLICA_DB = ""
-TIMEOUT_S  = 90
-primary = None
-replica = None
+PROJECT_ID: str = ""
+PRIMARY_DB: str = ""
+REPLICA_DB: str = ""
+TIMEOUT_S: int = 90
+primary: firestore.Client | None = None
+replica: firestore.Client | None = None
 
-def poll_until(predicate, timeout=TIMEOUT_S):
-    """Poll replica until predicate() is True. Returns (ok, elapsed_s, polls)."""
+def poll_until(predicate: Callable[[], bool], timeout: int = TIMEOUT_S) -> tuple[bool, float, int]:
+    """Poll replica until predicate() is True.
+
+    Args:
+        predicate (Callable[[], bool]): The predicate to poll until.
+        timeout (int, optional): The timeout in seconds. Defaults to TIMEOUT_S.
+
+    Returns:
+        tuple[bool, float, int]: A tuple containing a boolean indicating if the predicate is True, the elapsed time in seconds and the number of polls.
+    """
     t0 = time.monotonic()
     deadline = t0 + timeout
     polls = 0
@@ -40,39 +49,58 @@ def poll_until(predicate, timeout=TIMEOUT_S):
         time.sleep(POLL_INTERVAL)
     return False, time.monotonic() - t0, polls
 
-def replica_ref(doc_id):
-    """Get a reference to a document in the replica database."""
+def replica_ref(doc_id: str) -> firestore.DocumentReference:
+    """Get a reference to a document in the replica database.
+
+    Args:
+        doc_id (str): The ID of the document.
+    """
     return replica.collection(COLLECTION).document(doc_id)
 
-def primary_ref(doc_id):
-    """Get a reference to a document in the primary database."""
+def primary_ref(doc_id: str) -> firestore.DocumentReference:
+    """Get a reference to a document in the primary database.
+
+    Args:
+        doc_id (str): The ID of the document.
+    """
     return primary.collection(COLLECTION).document(doc_id)
 
 class TestResult:
     """Accumulates checks and latency measurements for a single test case."""
 
-    def __init__(self, name):
-        self.name = name
-        self.checks = []
-        self.latencies = []
-        self.elapsed_s = 0
-        self.polls = 0
+    def __init__(self, name: str) -> None:
+        self.name: str = name
+        self.checks: list[tuple[str, bool, str]] = []
+        self.latencies: list[tuple[str, float]] = []
+        self.elapsed_s: float = 0
+        self.polls: int = 0
 
-    def add(self, check_name, passed, detail=""):
-        """Record a pass/fail check."""
+    def add(self, check_name: str, passed: bool, detail: str = "") -> None:
+        """Record a pass/fail check.
+
+        Args:
+            check_name (str): The name of the check.
+            passed (bool): True if the check passed, False otherwise.
+            detail (str, optional): The detail of the check. Defaults to "".
+        """
         self.checks.append((check_name, passed, detail))
 
-    def record_latency(self, label, seconds):
-        """Record a propagation latency measurement."""
+    def record_latency(self, label: str, seconds: float) -> None:
+        """Record a propagation latency measurement.
+
+        Args:
+            label (str): The label of the latency source.
+            seconds (float): Measurement.
+        """
         self.latencies.append((label, seconds))
 
     @property
-    def passed(self):
+    def passed(self) -> bool:
         """True if all checks passed."""
         return all(ok for _, ok, _ in self.checks)
 
 
-def test_insert():
+def test_insert() -> tuple[TestResult, str]:
     """INSERT: create a doc with diverse field types and verify full replication."""
     res = TestResult("INSERT")
     doc_id = f"test-insert-{uuid.uuid4().hex[:8]}"
@@ -157,7 +185,7 @@ def test_insert():
     return res, doc_id
 
 
-def test_update():
+def test_update() -> tuple[TestResult, str]:
     """UPDATE: create a doc, then patch specific fields and verify."""
     res = TestResult("UPDATE")
     doc_id = f"test-update-{uuid.uuid4().hex[:8]}"
@@ -200,7 +228,7 @@ def test_update():
     return res, doc_id
 
 
-def test_delete():
+def test_delete() -> tuple[TestResult, str]:
     """DELETE: create a doc, wait for replication, delete, verify removal."""
     res = TestResult("DELETE")
     doc_id = f"test-delete-{uuid.uuid4().hex[:8]}"
@@ -235,7 +263,7 @@ def test_delete():
     return res, doc_id
 
 
-def test_subcollection_insert():
+def test_subcollection_insert() -> tuple[TestResult, str]:
     """SUBCOLLECTION INSERT: create a 3-level deep subcollection doc, verify it replicates."""
     res = TestResult("SUBCOLLECTION INSERT (3 levels)")
     parent_id = f"test-sub-parent-{uuid.uuid4().hex[:8]}"
@@ -283,7 +311,7 @@ def test_subcollection_insert():
     return res, parent_id
 
 
-def test_subcollection_update():
+def test_subcollection_update() -> tuple[TestResult, str]:
     """SUBCOLLECTION UPDATE: create parent + child, update child, verify update replicates."""
     res = TestResult("SUBCOLLECTION UPDATE")
     parent_id = f"test-subup-parent-{uuid.uuid4().hex[:8]}"
@@ -330,7 +358,7 @@ def test_subcollection_update():
     return res, parent_id
 
 
-def test_subcollection_parent_delete():
+def test_subcollection_parent_delete() -> tuple[TestResult, str]:
     """SUBCOLLECTION PARENT DELETE: delete parent doc, verify subcollection doc survives."""
     res = TestResult("SUBCOLLECTION PARENT DELETE")
     parent_id = f"test-subdel-parent-{uuid.uuid4().hex[:8]}"
@@ -376,7 +404,7 @@ def test_subcollection_parent_delete():
     return res, parent_id
 
 
-def test_empty_document():
+def test_empty_document() -> tuple[TestResult, str]:
     """EMPTY DOC: create a document with no fields and verify it replicates."""
     res = TestResult("EMPTY DOCUMENT")
     doc_id = f"test-empty-{uuid.uuid4().hex[:8]}"
@@ -404,7 +432,7 @@ def test_empty_document():
     return res, doc_id
 
 
-def test_field_deletion():
+def test_field_deletion() -> tuple[TestResult, str]:
     """FIELD DELETE: create a doc, then remove a field with DELETE_FIELD sentinel, verify removal."""
     res = TestResult("FIELD DELETION")
     doc_id = f"test-fielddel-{uuid.uuid4().hex[:8]}"
@@ -452,7 +480,7 @@ def test_field_deletion():
     return res, doc_id
 
 
-def test_special_chars_doc_id():
+def test_special_chars_doc_id() -> tuple[TestResult, str]:
     """SPECIAL CHARS: create docs with unicode/special characters in IDs, verify replication."""
     res = TestResult("SPECIAL CHARS DOC ID")
     suffix = uuid.uuid4().hex[:6]
@@ -497,7 +525,7 @@ def test_special_chars_doc_id():
     return res, special_ids[0]
 
 
-def test_transaction_batch():
+def test_transaction_batch() -> tuple[TestResult, str]:
     """TRANSACTION: batch multiple operations in one transaction, verify all share the same commit timestamp."""
     res = TestResult("TRANSACTION BATCH")
     batch_id = uuid.uuid4().hex[:8]
@@ -604,8 +632,15 @@ BOLD = "\033[1m"
 RESET = "\033[0m"
 DIM = "\033[2m"
 
-def print_summary(results):
-    """Print formatted test results and latency stats. Returns exit code."""
+def print_summary(results: list[TestResult]) -> int:
+    """Print formatted test results and latency stats.
+
+    Args:
+        results (list[TestResult]): The list of test results.
+
+    Returns:
+        int: The exit code.
+    """
     total_checks = 0
     total_passed = 0
 
@@ -659,8 +694,12 @@ def print_summary(results):
 
     return 0 if all_pass else 1
 
-def main():
-    """Entrypoint."""
+def main() -> int:
+    """Entrypoint.
+
+    Returns:
+        int: The exit code.
+    """
     global PROJECT_ID, PRIMARY_DB, REPLICA_DB, TIMEOUT_S, primary, replica
 
     parser = argparse.ArgumentParser(description="End-to-end Firestore replication test")
