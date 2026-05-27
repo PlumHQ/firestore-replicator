@@ -1,0 +1,153 @@
+#!/bin/bash
+# Deploy the replicator Cloud Function in a paused state.
+# Events queue in Pub/Sub while the replicator is paused.
+#
+# NOTE:Make sure you have an authenticated gcloud CLI on path.
+#
+# Usage:
+#   deploy-paused-replicator.sh \
+#     --project <PROJECT_ID> \
+#     --function <FUNCTION_NAME> \
+#     --region <SOURCE_REGION> \
+#     --source-db <SOURCE_DB> \
+#     --replica-db <REPLICA_DB>
+
+set -euo pipefail
+
+RED='\033[91m'
+GREEN='\033[92m'
+BOLD='\033[1m'
+DIM='\033[2m'
+RESET='\033[0m'
+
+# Args:
+PROJECT=""
+FUNCTION_NAME=""
+REGION=""
+SOURCE_DB=""
+REPLICA_DB=""
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --project)    PROJECT="$2"; shift 2;;
+    --function)   FUNCTION_NAME="$2"; shift 2;;
+    --region)     REGION="$2"; shift 2;;
+    --source-db)  SOURCE_DB="$2"; shift 2;;
+    --replica-db) REPLICA_DB="$2"; shift 2;;
+    *) echo "Unknown arg: $1"; exit 1;;
+  esac
+done
+
+if [ -z "$PROJECT" ] || [ -z "$FUNCTION_NAME" ] || [ -z "$REGION" ] || [ -z "$SOURCE_DB" ] || [ -z "$REPLICA_DB" ]; then
+  echo "Usage: $0 --project <PROJECT> --function <NAME> --region <REGION> --source-db <DB> --replica-db <DB>"
+  exit 1
+fi
+
+echo ""
+echo -e "${BOLD}Deploy Paused Replicator${RESET}"
+echo -e "${DIM}Project:     ${PROJECT}${RESET}"
+echo -e "${DIM}Function:    ${FUNCTION_NAME}${RESET}"
+echo -e "${DIM}Region:      ${REGION}${RESET}"
+echo -e "${DIM}Source DB:   ${SOURCE_DB}${RESET}"
+echo -e "${DIM}Replica DB:  ${REPLICA_DB}${RESET}"
+echo ""
+
+# Step 2a: Deploy the Cloud Function
+echo -e "${BOLD}[1/4] Deploying Cloud Function...${RESET}"
+gcloud functions deploy "$FUNCTION_NAME" \
+  --gen2 --region="$REGION" --runtime=python311 \
+  --source=./replicator --entry-point=replicate \
+  --trigger-event-filters="type=google.cloud.firestore.document.v1.written" \
+  --trigger-event-filters="database=$SOURCE_DB" \
+  --trigger-event-filters-path-pattern="document=**" \
+  --trigger-location="$REGION" \
+  --set-env-vars="^;;^GCP_PROJECT=${PROJECT};;DEST_DB=${REPLICA_DB}" \
+  --memory=512Mi --timeout=60s --max-instances=100 --retry \
+  --project="$PROJECT"
+
+echo -e "${GREEN}  ✓ Function deployed${RESET}"
+echo ""
+
+# Step 2b: Pause
+echo -e "${BOLD}[2/4] Pausing replicator...${RESET}"
+
+TRIGGER_NAME=$(gcloud eventarc triggers list \
+  --location="$REGION" --project="$PROJECT" \
+  --filter="name:$FUNCTION_NAME" --format="value(name)")
+
+SUB=$(gcloud eventarc triggers describe "$TRIGGER_NAME" \
+  --location="$REGION" --project="$PROJECT" \
+  --format="value(transport.pubsub.subscription)")
+
+echo "  Subscription: $SUB"
+
+echo -n "  Clearing push endpoint... "
+gcloud pubsub subscriptions modify-push-config "$SUB" \
+  --push-endpoint="" --project="$PROJECT" 2>/dev/null
+echo "done"
+
+echo -n "  Scaling Cloud Run to zero... "
+gcloud run services update "$FUNCTION_NAME" \
+  --region="$REGION" --project="$PROJECT" \
+  --scaling=0 2>/dev/null
+echo "done"
+
+echo -e "${GREEN}  ✓ Replicator paused${RESET}"
+echo ""
+
+# Step 2c: Set 7-day message retention
+echo -e "${BOLD}[3/4] Setting 7-day message retention...${RESET}"
+gcloud pubsub subscriptions update "$SUB" \
+  --message-retention-duration=7d \
+  --project="$PROJECT" 2>/dev/null
+echo -e "${GREEN}  ✓ Retention set to 7 days${RESET}"
+echo ""
+
+# Assertions
+echo -e "${BOLD}[4/4] Verifying paused state...${RESET}"
+
+SCALING=$(gcloud run services describe "$FUNCTION_NAME" \
+  --region="$REGION" --project="$PROJECT" \
+  --format="value(spec.template.metadata.annotations['autoscaling.knative.dev/maxScale'])" 2>/dev/null)
+
+PUSH_CONFIG=$(gcloud pubsub subscriptions describe "$SUB" \
+  --project="$PROJECT" --format="value(pushConfig.pushEndpoint)" 2>/dev/null)
+
+RETENTION=$(gcloud pubsub subscriptions describe "$SUB" \
+  --project="$PROJECT" --format="value(messageRetentionDuration)" 2>/dev/null)
+
+FAILED=0
+
+# Assert scaling is 0
+if [ "$SCALING" == "0" ]; then
+  echo -e "  ${GREEN}✓${RESET} Cloud Run maxScale = 0"
+else
+  echo -e "  ${RED}✗${RESET} Cloud Run maxScale = ${SCALING} (expected 0)"
+  FAILED=1
+fi
+
+# Assert push endpoint is empty
+if [ -z "$PUSH_CONFIG" ]; then
+  echo -e "  ${GREEN}✓${RESET} Push endpoint cleared (pull mode)"
+else
+  echo -e "  ${RED}✗${RESET} Push endpoint still set: ${PUSH_CONFIG}"
+  FAILED=1
+fi
+
+# Assert retention is 7 days (604800s)
+if [ "$RETENTION" == "604800s" ]; then
+  echo -e "  ${GREEN}✓${RESET} Message retention = 7 days"
+else
+  echo -e "  ${RED}✗${RESET} Message retention = ${RETENTION} (expected 604800s)"
+  FAILED=1
+fi
+
+echo ""
+if [ $FAILED -eq 0 ]; then
+  echo -e "${GREEN}${BOLD}All checks passed. Replicator is deployed and paused.${RESET}"
+  echo -e "${DIM}Events are now queuing in Pub/Sub. Proceed with database export.${RESET}"
+else
+  echo -e "${RED}${BOLD}Some checks failed. Investigate before proceeding.${RESET}"
+  exit 1
+fi
+echo ""
