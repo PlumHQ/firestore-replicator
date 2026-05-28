@@ -120,9 +120,9 @@ fi
 echo ""
 
 # Assertions
-SCALING=$(gcloud run services describe "$FUNCTION_NAME" \
+SCALING_MODE=$(gcloud run services describe "$FUNCTION_NAME" \
   --region="$REGION" --project="$PROJECT" \
-  --format="value(spec.template.metadata.annotations['autoscaling.knative.dev/maxScale'])" 2>/dev/null)
+  --format="value(metadata.annotations['run.googleapis.com/scalingMode'])" 2>/dev/null)
 
 PUSH_CONFIG=$(gcloud pubsub subscriptions describe "$SUB" \
   --project="$PROJECT" --format="value(pushConfig.pushEndpoint)" 2>/dev/null)
@@ -130,10 +130,10 @@ PUSH_CONFIG=$(gcloud pubsub subscriptions describe "$SUB" \
 FAILED=0
 
 # Assert scaling is restored
-if [ "$SCALING" != "0" ]; then
-  echo -e "  ${GREEN}✓${RESET} Cloud Run scaling restored (maxScale=${SCALING})"
+if [ "$SCALING_MODE" == "automatic" ]; then
+  echo -e "  ${GREEN}✓${RESET} Cloud Run scaling = automatic"
 else
-  echo -e "  ${RED}✗${RESET} Cloud Run still scaled to 0"
+  echo -e "  ${RED}✗${RESET} Cloud Run scalingMode = ${SCALING_MODE} (expected automatic)"
   FAILED=1
 fi
 

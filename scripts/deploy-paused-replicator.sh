@@ -106,9 +106,13 @@ echo ""
 # Assertions
 echo -e "${BOLD}[4/4] Verifying paused state...${RESET}"
 
-SCALING=$(gcloud run services describe "$FUNCTION_NAME" \
+INSTANCE_COUNT=$(gcloud run services describe "$FUNCTION_NAME" \
   --region="$REGION" --project="$PROJECT" \
-  --format="value(spec.template.metadata.annotations['autoscaling.knative.dev/maxScale'])" 2>/dev/null)
+  --format="value(metadata.annotations['run.googleapis.com/manualInstanceCount'])" 2>/dev/null)
+
+SCALING_MODE=$(gcloud run services describe "$FUNCTION_NAME" \
+  --region="$REGION" --project="$PROJECT" \
+  --format="value(metadata.annotations['run.googleapis.com/scalingMode'])" 2>/dev/null)
 
 PUSH_CONFIG=$(gcloud pubsub subscriptions describe "$SUB" \
   --project="$PROJECT" --format="value(pushConfig.pushEndpoint)" 2>/dev/null)
@@ -118,11 +122,11 @@ RETENTION=$(gcloud pubsub subscriptions describe "$SUB" \
 
 FAILED=0
 
-# Assert scaling is 0
-if [ "$SCALING" == "0" ]; then
-  echo -e "  ${GREEN}✓${RESET} Cloud Run maxScale = 0"
+# Assert manual scaling with 0 instances
+if [ "$SCALING_MODE" == "manual" ] && [ "$INSTANCE_COUNT" == "0" ]; then
+  echo -e "  ${GREEN}✓${RESET} Cloud Run scaling = manual (0 instances)"
 else
-  echo -e "  ${RED}✗${RESET} Cloud Run maxScale = ${SCALING} (expected 0)"
+  echo -e "  ${RED}✗${RESET} Cloud Run scaling: mode=${SCALING_MODE}, instances=${INSTANCE_COUNT} (expected manual, 0)"
   FAILED=1
 fi
 
