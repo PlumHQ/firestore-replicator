@@ -695,11 +695,7 @@ def print_summary(results: list[TestResult]) -> int:
     return 0 if all_pass else 1
 
 def main() -> int:
-    """Entrypoint.
-
-    Returns:
-        int: The exit code.
-    """
+    """Entrypoint."""
     global PROJECT_ID, PRIMARY_DB, REPLICA_DB, TIMEOUT_S, primary, replica
 
     parser = argparse.ArgumentParser(description="End-to-end Firestore replication test")

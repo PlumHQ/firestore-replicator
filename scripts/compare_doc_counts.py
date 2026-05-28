@@ -23,7 +23,16 @@ META_COLLECTION = "_replicator_metadata"
 
 
 def count_all(project: str, db_name: str, skip: set[str]) -> tuple[int, int]:
-    """Count documents across all top-level collections, skipping excluded ones. Returns (total_docs, collection_count)."""
+    """Count documents across all top-level collections, skipping excluded ones.
+
+    Args:
+        project (str): The GCP project ID.
+        db_name (str): The Firestore database name.
+        skip (set[str]): The collections to skip.
+
+    Returns:
+        tuple[int, int]: The total number of documents and the number of collections.
+    """
     db = firestore.Client(project=project, database=db_name)
     total = 0
     col_count = 0
@@ -38,7 +47,6 @@ def count_all(project: str, db_name: str, skip: set[str]) -> tuple[int, int]:
 
 def main() -> int:
     """Entrypoint."""
-
     parser = argparse.ArgumentParser(description="Compare document counts between two Firestore databases")
     parser.add_argument("--project", required=True, help="GCP project ID")
     parser.add_argument("--primary", required=True, help="Primary Firestore database name")

@@ -20,13 +20,29 @@ RESET = "\033[0m"
 
 
 def run_gcloud(args: list[str]) -> tuple[int, str, str]:
-    """Run a gcloud command, return (exit_code, stdout, stderr)."""
+    """Run a gcloud command.
+
+    Args:
+        args (list[str]): The arguments to pass to the gcloud command.
+
+    Returns:
+        tuple[int, str, str]: The exit code, stdout, and stderr.
+    """
     result = subprocess.run(["gcloud"] + args, capture_output=True, text=True)
     return result.returncode, result.stdout.strip(), result.stderr.strip()
 
 
 def copy_composite_indexes(project: str, source_db: str, dest_db: str) -> tuple[int, int, int]:
-    """Copy composite indexes from source to dest. Returns (created, skipped, failed)."""
+    """Copy composite indexes from source to dest.
+
+    Args:
+        project (str): The GCP project ID.
+        source_db (str): The source Firestore database name.
+        dest_db (str): The destination Firestore database name.
+
+    Returns:
+        tuple[int, int, int]: The number of created, skipped, and failed indexes.
+    """
     code, out, err = run_gcloud([
         "firestore", "indexes", "composite", "list",
         f"--database={source_db}", f"--project={project}", "--format=json",
@@ -82,7 +98,16 @@ def copy_composite_indexes(project: str, source_db: str, dest_db: str) -> tuple[
 
 
 def copy_field_exemptions(project: str, source_db: str, dest_db: str) -> tuple[int, int]:
-    """Copy single-field index exemptions from source to dest. Returns (applied, failed)."""
+    """Copy single-field index exemptions from source to dest.
+
+    Args:
+        project (str): The GCP project ID.
+        source_db (str): The source Firestore database name.
+        dest_db (str): The destination Firestore database name.
+
+    Returns:
+        tuple[int, int]: The number of applied and failed field exemptions.
+    """
     code, out, err = run_gcloud([
         "firestore", "indexes", "fields", "list",
         f"--database={source_db}", f"--project={project}", "--format=json",
@@ -136,6 +161,7 @@ def copy_field_exemptions(project: str, source_db: str, dest_db: str) -> tuple[i
 
 
 def main() -> int:
+    """Entrypoint."""
     parser = argparse.ArgumentParser(description="Copy Firestore indexes between databases")
     parser.add_argument("--project", required=True, help="GCP project ID")
     parser.add_argument("--source-db", required=True, help="Source Firestore database name")
