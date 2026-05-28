@@ -145,6 +145,9 @@ python3 scripts/copy_indexes.py --project <PROJECT> --source-db <SOURCE_DB> --de
 
 Monitor progress in the GCP Console under Firestore > Indexes.
 
+> [!IMPORTANT]
+> You would also have to manually migrate TTL policies and Database settings if you had any configurations there. The steps till now assumed you had the default Firestore-native configuration with no TTL policies and custom settings.
+
 ## Step 6: Resume the replicator
 
 > [!NOTE]
