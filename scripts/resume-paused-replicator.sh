@@ -44,7 +44,7 @@ echo -e "${DIM}Region:    ${REGION}${RESET}"
 echo ""
 
 # Step 6a: Restore Cloud Run scaling and traffic
-echo -e "${BOLD}[1/4] Restoring Cloud Run scaling...${RESET}"
+echo -e "${BOLD}[1/3] Restoring Cloud Run scaling...${RESET}"
 gcloud run services update "$FUNCTION_NAME" \
   --region="$REGION" --project="$PROJECT" \
   --scaling=auto 2>/dev/null
@@ -58,7 +58,7 @@ echo "done"
 echo ""
 
 # Step 6b: Restore the push endpoint
-echo -e "${BOLD}[2/4] Restoring push endpoint...${RESET}"
+echo -e "${BOLD}[2/3] Restoring push endpoint...${RESET}"
 
 PUSH_URL=$(gcloud run services describe "$FUNCTION_NAME" \
   --region="$REGION" --project="$PROJECT" \
@@ -99,27 +99,8 @@ gcloud pubsub subscriptions modify-push-config "$SUB" \
 echo -e "${GREEN}  ✓ Push endpoint restored${RESET}"
 echo ""
 
-# Step 6c: Verify it's processing
-echo -e "${BOLD}[3/4] Waiting 30s for first events to process...${RESET}"
-sleep 30
-
-echo -e "${BOLD}[4/4] Checking recent logs...${RESET}"
-LOGS=$(gcloud logging read \
-  "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"$FUNCTION_NAME\" AND textPayload:(\"upsert\" OR \"delete\")" \
-  --project="$PROJECT" --limit=5 --freshness=2m \
-  --format="table(timestamp, textPayload)" 2>/dev/null)
-
-if [ -n "$LOGS" ]; then
-  echo -e "${GREEN}  ✓ Replicator is processing events:${RESET}"
-  echo "$LOGS" | head -10 | sed 's/^/    /'
-else
-  echo -e "  ${DIM}No upsert/delete logs yet. This is normal if the queue is empty or still starting.${RESET}"
-  echo -e "  ${DIM}Check manually: gcloud logging read ... --freshness=5m${RESET}"
-fi
-
-echo ""
-
 # Assertions
+echo -e "${BOLD}[3/3] Verifying resumed state...${RESET}"
 SCALING_MODE=$(gcloud run services describe "$FUNCTION_NAME" \
   --region="$REGION" --project="$PROJECT" \
   --format="value(metadata.annotations['run.googleapis.com/scalingMode'])" 2>/dev/null)
