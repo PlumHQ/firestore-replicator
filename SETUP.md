@@ -2,6 +2,10 @@
 
 > **Aim**: Have a fully synced read-replica in another region.
 
+## Prerequisites
+
+Make sure you have an authenticated + authorized `gcloud` CLI and Python installed.
+
 Fill in these variables before we start running commands:
 
 | Variable | Description | Example |
@@ -208,6 +212,9 @@ Once the replicator stops logging activity (queue drained), the replica is fully
 
 ## Step 8: Verify sync
 
+> [!NOTE]
+> Make sure GOOGLE_APPLICATION_CREDENTIALS is set via env or cached locally via gcloud auth application-default login.
+
 Once the queue is drained and it is processing live events, compare document counts across all collections:
 
 ```bash
@@ -215,5 +222,11 @@ python3 scripts/compare_doc_counts.py --project $PROJECT_ID --primary $SOURCE_DB
 ```
 
 Small differences (1-2 documents) in high-churn collections are expected, they reflect real-time writes that happened between counting the two databases. You can try again later to verify.
+
+You can verify replication behavior by running the test script that performs test operations and checks for replication and latencies:
+
+```bash
+python3 test/replication.py --project $PROJECT_ID --primary $SOURCE_DB --replica $REPLICA_DB
+```
 
 ---

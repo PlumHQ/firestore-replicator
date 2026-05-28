@@ -5,7 +5,7 @@ It assumes credentials are set via GOOGLE_APPLICATION_CREDENTIALS env var
 or cached locally via gcloud auth application-default login.
 
 Usage:
-    python3 scripts/test_replication.py --project <gcp-project> --primary <primary-db> --replica <replica-db>
+    python3 replication.py --project <gcp-project> --primary <primary-db> --replica <replica-db>
 """
 
 import argparse
