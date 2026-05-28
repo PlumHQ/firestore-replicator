@@ -60,7 +60,9 @@ def copy_composite_indexes(project: str, source_db: str, dest_db: str) -> tuple[
 
     created, skipped, failed = 0, 0, 0
     for idx in indexes:
-        collection_group = idx["collectionGroup"]
+        name_parts = idx["name"].split("/")
+        cg_idx = name_parts.index("collectionGroups")
+        collection_group = name_parts[cg_idx + 1]
         query_scope = idx.get("queryScope", "COLLECTION")
         api_scope = idx.get("apiScope", "ANY_API")
 
@@ -79,6 +81,7 @@ def copy_composite_indexes(project: str, source_db: str, dest_db: str) -> tuple[
             f"--database={dest_db}", f"--project={project}",
             f"--collection-group={collection_group}",
             f"--query-scope={query_scope}", f"--api-scope={api_scope}",
+            "--async",
         ]
         for fa in field_args:
             cmd.append(f"--field-config={fa}")
@@ -123,39 +126,64 @@ def copy_field_exemptions(project: str, source_db: str, dest_db: str) -> tuple[i
 
     print(f"  {DIM}Found {len(fields)} field exemptions.{RESET}\n")
 
+    # Get access token for REST API calls
+    token_result = subprocess.run(
+        ["gcloud", "auth", "print-access-token"],
+        capture_output=True, text=True,
+    )
+    if token_result.returncode != 0:
+        print(f"  {RED}✗ Failed to get access token{RESET}")
+        return 0, 1
+    token = token_result.stdout.strip()
+
     applied, failed = 0, 0
     for field in fields:
-        collection_group = field["collectionGroup"]
-        field_path = field["fieldPath"]
+        name_parts = field["name"].split("/")
+        cg_idx = name_parts.index("collectionGroups")
+        collection_group = name_parts[cg_idx + 1]
+        field_path = "/".join(name_parts[name_parts.index("fields") + 1:])
 
-        configs = []
+        if collection_group == "__default__" and field_path == "*":
+            print(f"  {DIM}- __default__/* (database-level default, skipped){RESET}")
+            continue
+
+        # Build the dest field name
+        dest_field_name = f"projects/{project}/databases/{dest_db}/collectionGroups/{collection_group}/fields/{field_path}"
+
+        # Copy indexConfig, stripping state and ancestorField
+        index_config = {"indexes": []}
         for ic in field.get("indexConfig", {}).get("indexes", []):
-            query_scope = ic.get("queryScope", "COLLECTION")
-            order = ic.get("order", "")
-            array_config = ic.get("arrayConfig", "")
-            if order:
-                configs.append(f"order={order},query-scope={query_scope}")
-            elif array_config:
-                configs.append(f"array-config={array_config},query-scope={query_scope}")
+            entry = {"queryScope": ic.get("queryScope", "COLLECTION")}
+            cleaned_fields = []
+            for f in ic.get("fields", []):
+                cf = {"fieldPath": f["fieldPath"]}
+                if "order" in f:
+                    cf["order"] = f["order"]
+                elif "arrayConfig" in f:
+                    cf["arrayConfig"] = f["arrayConfig"]
+                cleaned_fields.append(cf)
+            entry["fields"] = cleaned_fields
+            index_config["indexes"].append(entry)
 
-        cmd = [
-            "firestore", "indexes", "fields", "update", field_path,
-            f"--database={dest_db}", f"--project={project}",
-            f"--collection-group={collection_group}",
-        ]
-        if configs:
-            for c in configs:
-                cmd.append(f"--index={c}")
+        # HACK: gcloud CLI's --index flag does not support specifying queryScope, hence using Admin REST API.
+        body = json.dumps({"indexConfig": index_config})
+        url = f"https://firestore.googleapis.com/v1/{dest_field_name}?updateMask=indexConfig"
+
+        result = subprocess.run(
+            ["curl", "-s", "-X", "PATCH", url,
+             "-H", f"Authorization: Bearer {token}",
+             "-H", "Content-Type: application/json",
+             "-d", body],
+            capture_output=True, text=True,
+        )
+
+        response = json.loads(result.stdout) if result.stdout else {}
+        if "error" in response:
+            print(f"  {RED}✗ {collection_group}/{field_path}: {response['error'].get('message', '')[:80]}{RESET}")
+            failed += 1
         else:
-            cmd.append("--disable-indexes")
-
-        code, _, err = run_gcloud(cmd)
-        if code == 0:
             print(f"  {GREEN}✓{RESET} {collection_group}/{field_path}")
             applied += 1
-        else:
-            print(f"  {RED}✗ {collection_group}/{field_path}: {err[:80]}{RESET}")
-            failed += 1
 
     return applied, failed
 

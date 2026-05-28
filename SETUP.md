@@ -122,7 +122,7 @@ gcloud storage cp -r \
   --project=$PROJECT_ID
 ```
 
-## Step 5: Import into the replica
+## Step 5a: Import into the replica
 
 ```bash
 gcloud firestore import \
