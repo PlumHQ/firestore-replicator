@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-Make sure you have an authenticated + authorized `gcloud` CLI and Python installed.
+Make sure you have an authenticated + authorized `gcloud` CLI, and Python installed along with the [required dependencies](./requirements.txt).
 
 Fill in these variables before we start running commands:
 
