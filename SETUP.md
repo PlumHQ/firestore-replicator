@@ -21,19 +21,19 @@ Fill in these variables before we start running commands:
 
 ## Step 1: Create the replica database
 
-```bash
-gcloud firestore databases create \
-  --database=$REPLICA_DB \
-  --location=$REPLICA_REGION \
-  --type=firestore-native \
-  --project=$PROJECT_ID
-```
+Use the helper script to create a database that inherits settings from the source database:
 
-Match the security rules and settings of your primary database.
+```bash
+./scripts/create-db-from-ref.sh \
+  --project $PROJECT_ID \
+  --ref-db $SOURCE_DB \
+  --new-db $REPLICA_DB \
+  --location $REPLICA_REGION
+```
 
 ## Step 2: Deploy the replicator in paused state
 
-Use the helper script to quickly set this up:
+Use the helper script to set this up:
 
 ```bash
 ./scripts/deploy-paused-replicator.sh \
@@ -42,57 +42,6 @@ Use the helper script to quickly set this up:
   --region $SOURCE_REGION \
   --source-db $SOURCE_DB \
   --replica-db $REPLICA_DB
-```
-
-You can now move to [Step 3](#step-3-export-the-primary-database), or follow the below sub-steps if you wanted to configure it manually without a script.
-
-### 2a. Deploy the Cloud Function
-
-This creates the Eventarc trigger and Pub/Sub topic+subscription.
-
-```bash
-gcloud functions deploy $FUNCTION_NAME \
-  --gen2 --region=$SOURCE_REGION --runtime=python311 \
-  --source=./replicator --entry-point=replicate \
-  --trigger-event-filters="type=google.cloud.firestore.document.v1.written" \
-  --trigger-event-filters="database=$SOURCE_DB" \
-  --trigger-event-filters-path-pattern="document=**" \
-  --trigger-location=$SOURCE_REGION \
-  --set-env-vars="^;;^GCP_PROJECT=$PROJECT_ID;;DEST_DB=$REPLICA_DB;;LOG_LEVEL=INFO" \
-  --memory=512Mi --timeout=60s --max-instances=100 --retry \
-  --project=$PROJECT_ID
-```
-
-### 2b. Pause the replicator
-
-Two steps: clear the push endpoint (stops delivery immediately) then scale Cloud Run to zero.
-
-```bash
-# Get the subscription name
-SUB=$(gcloud eventarc triggers describe \
-  $(gcloud eventarc triggers list --location=$SOURCE_REGION --project=$PROJECT_ID \
-    --filter="name:$FUNCTION_NAME" --format="value(name)") \
-  --location=$SOURCE_REGION --project=$PROJECT_ID \
-  --format="value(transport.pubsub.subscription)")
-
-# 1. Clear push endpoint: converts to pull mode, messages queue silently
-gcloud pubsub subscriptions modify-push-config "$SUB" \
-  --push-endpoint="" --project=$PROJECT_ID
-
-# 2. Scale to zero
-gcloud run services update $FUNCTION_NAME \
-  --region=$SOURCE_REGION --project=$PROJECT_ID \
-  --scaling=0
-```
-
-### 2c. Set 7-day message retention on the Pub/Sub subscription
-
-Eventarc creates the subscription with 1-day retention by default. Extend it to 7 days to cover the full export+import window.
-
-```bash
-gcloud pubsub subscriptions update "$SUB" \
-  --message-retention-duration=7d \
-  --project=$PROJECT_ID
 ```
 
 ## Step 3: Export the primary database
@@ -146,56 +95,20 @@ python3 scripts/copy_indexes.py --project <PROJECT> --source-db <SOURCE_DB> --de
 Monitor progress in the GCP Console under Firestore > Indexes.
 
 > [!IMPORTANT]
-> You would also have to manually migrate TTL policies and Database settings if you had any configurations there. The steps till now assumed you had the default Firestore-native configuration with no TTL policies and custom settings.
+> You would also have to manually take care of migrating (if required) TTL policies and specific security rules if they were configured. The steps till now assumed you had the default Firestore-native configuration with no TTL policies and default security rules. Scheduled backups and PITR also needs to be enabled separately on the replica as per need.
 
 ## Step 6: Resume the replicator
 
 > [!NOTE]
 > Only move to this step once imports and indexes are set up.
 
-Use the helper script to quickly resume our paused replicator:
+Use the helper script to resume our paused replicator:
 
 ```bash
 ./scripts/resume-paused-replicator.sh \
   --project $PROJECT_ID \
   --function $FUNCTION_NAME \
   --region $SOURCE_REGION
-```
-
-You can now move to [Step 7](#step-7-verify-its-processing), or follow the below sub-steps if you wanted to configure it manually without a script.
-
-### 6a. Restore Cloud Run scaling and traffic
-
-```bash
-gcloud run services update $FUNCTION_NAME \
-  --region=$SOURCE_REGION --project=$PROJECT_ID \
-  --scaling=auto
-
-gcloud run services update-traffic $FUNCTION_NAME \
-  --region=$SOURCE_REGION --project=$PROJECT_ID \
-  --to-latest
-```
-
-### 6b. Restore the push endpoint
-
-Get the Cloud Run URL and service account from the Eventarc trigger, then restore push delivery:
-
-```bash
-PUSH_URL=$(gcloud run services describe $FUNCTION_NAME \
-  --region=$SOURCE_REGION --project=$PROJECT_ID \
-  --format="value(status.url)")
-
-SERVICE_ACCOUNT=$(gcloud eventarc triggers describe \
-  $(gcloud eventarc triggers list --location=$SOURCE_REGION --project=$PROJECT_ID \
-    --filter="name:$FUNCTION_NAME" --format="value(name)") \
-  --location=$SOURCE_REGION --project=$PROJECT_ID \
-  --format="value(serviceAccount)")
-
-gcloud pubsub subscriptions modify-push-config "$SUB" \
-  --push-endpoint="${PUSH_URL}?__GCP_CloudEventsMode=CE_PUBSUB_BINDING" \
-  --push-auth-service-account=$SERVICE_ACCOUNT \
-  --push-auth-token-audience="${PUSH_URL}" \
-  --project=$PROJECT_ID
 ```
 
 ## Step 7: Verify it's processing
