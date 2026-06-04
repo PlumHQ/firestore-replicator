@@ -10,7 +10,8 @@
 #     --function <FUNCTION_NAME> \
 #     --region <SOURCE_REGION> \
 #     --source-db <SOURCE_DB> \
-#     --replica-db <REPLICA_DB>
+#     --replica-db <REPLICA_DB> \
+#     [--service-account <SA_EMAIL>]
 
 set -euo pipefail
 
@@ -26,20 +27,22 @@ FUNCTION_NAME=""
 REGION=""
 SOURCE_DB=""
 REPLICA_DB=""
+SERVICE_ACCOUNT=""
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --project)    PROJECT="$2"; shift 2;;
-    --function)   FUNCTION_NAME="$2"; shift 2;;
-    --region)     REGION="$2"; shift 2;;
-    --source-db)  SOURCE_DB="$2"; shift 2;;
-    --replica-db) REPLICA_DB="$2"; shift 2;;
+    --project)         PROJECT="$2"; shift 2;;
+    --function)        FUNCTION_NAME="$2"; shift 2;;
+    --region)          REGION="$2"; shift 2;;
+    --source-db)       SOURCE_DB="$2"; shift 2;;
+    --replica-db)      REPLICA_DB="$2"; shift 2;;
+    --service-account) SERVICE_ACCOUNT="$2"; shift 2;;
     *) echo "Unknown arg: $1"; exit 1;;
   esac
 done
 
 if [ -z "$PROJECT" ] || [ -z "$FUNCTION_NAME" ] || [ -z "$REGION" ] || [ -z "$SOURCE_DB" ] || [ -z "$REPLICA_DB" ]; then
-  echo "Usage: $0 --project <PROJECT> --function <NAME> --region <REGION> --source-db <DB> --replica-db <DB>"
+  echo "Usage: $0 --project <PROJECT> --function <NAME> --region <REGION> --source-db <DB> --replica-db <DB> [--service-account <SA>]"
   exit 1
 fi
 
@@ -50,20 +53,28 @@ echo -e "${DIM}Function:    ${FUNCTION_NAME}${RESET}"
 echo -e "${DIM}Region:      ${REGION}${RESET}"
 echo -e "${DIM}Source DB:   ${SOURCE_DB}${RESET}"
 echo -e "${DIM}Replica DB:  ${REPLICA_DB}${RESET}"
+echo -e "${DIM}Service Acc: ${SERVICE_ACCOUNT:-"(default compute)"}${RESET}"
 echo ""
 
 # Step 2a: Deploy the Cloud Function
 echo -e "${BOLD}[1/4] Deploying Cloud Function...${RESET}"
-gcloud functions deploy "$FUNCTION_NAME" \
-  --gen2 --region="$REGION" --runtime=python311 \
-  --source=./replicator --entry-point=replicate \
-  --trigger-event-filters="type=google.cloud.firestore.document.v1.written" \
-  --trigger-event-filters="database=$SOURCE_DB" \
-  --trigger-event-filters-path-pattern="document=**" \
-  --trigger-location="$REGION" \
-  --set-env-vars="^;;^GCP_PROJECT=${PROJECT};;DEST_DB=${REPLICA_DB}" \
-  --memory=512Mi --timeout=60s --max-instances=100 --retry \
+DEPLOY_CMD=(gcloud functions deploy "$FUNCTION_NAME"
+  --gen2 --region="$REGION" --runtime=python311
+  --source=./replicator --entry-point=replicate
+  --trigger-event-filters="type=google.cloud.firestore.document.v1.written"
+  --trigger-event-filters="database=$SOURCE_DB"
+  --trigger-event-filters-path-pattern="document=**"
+  --trigger-location="$REGION"
+  --set-env-vars="^;;^GCP_PROJECT=${PROJECT};;DEST_DB=${REPLICA_DB}"
+  --memory=512Mi --timeout=60s --max-instances=100 --retry
   --project="$PROJECT"
+)
+
+if [ -n "$SERVICE_ACCOUNT" ]; then
+  DEPLOY_CMD+=(--service-account="$SERVICE_ACCOUNT")
+fi
+
+"${DEPLOY_CMD[@]}"
 
 echo -e "${GREEN}  ✓ Function deployed${RESET}"
 echo ""

@@ -41,8 +41,15 @@ Use the helper script to set this up:
   --function $FUNCTION_NAME \
   --region $SOURCE_REGION \
   --source-db $SOURCE_DB \
-  --replica-db $REPLICA_DB
+  --replica-db $REPLICA_DB \
+  --service-account $SERVICE_ACCOUNT
 ```
+
+The `--service-account` flag is optional. If omitted, the project's default compute SA is used. Make sure the service account has the following roles:
+
+- `roles/datastore.user`
+- `roles/eventarc.eventReceiver`
+- `roles/run.invoker`
 
 ## Step 3: Export the primary database
 
