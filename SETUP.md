@@ -95,7 +95,7 @@ python3 scripts/copy_indexes.py --project <PROJECT> --source-db <SOURCE_DB> --de
 Monitor progress in the GCP Console under Firestore > Indexes.
 
 > [!IMPORTANT]
-> You would also have to manually take care of migrating (if required) TTL policies and specific security rules if they were configured. The steps till now assumed you had the default Firestore-native configuration with no TTL policies and default security rules. Scheduled backups and PITR also needs to be enabled separately on the replica as per need.
+> Make sure to NOT copy TTL policies from source to replica. TTL policies generates the required delete events and will be applied by the replicator.
 
 ## Step 6: Resume the replicator
 
