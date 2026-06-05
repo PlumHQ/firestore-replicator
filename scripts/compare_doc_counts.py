@@ -6,11 +6,13 @@ or cached locally via gcloud auth application-default login.
 
 Usage:
     python3 compare_doc_counts.py --project <PROJECT> --primary <PRIMARY_DB> --replica <REPLICA_DB>
+    python3 compare_doc_counts.py --project <PROJECT> --primary <PRIMARY_DB> --replica <REPLICA_DB> --concurrency 10
     python3 compare_doc_counts.py --project <PROJECT> --primary <PRIMARY_DB> --replica <REPLICA_DB> --skip-collections col1,col2
 """
 
 import argparse
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from google.cloud import firestore
 
 GREEN = "\033[92m"
@@ -22,27 +24,10 @@ RESET = "\033[0m"
 META_COLLECTION = "_replicator_metadata"
 
 
-def count_all(project: str, db_name: str, skip: set[str]) -> tuple[int, int]:
-    """Count documents across all top-level collections, skipping excluded ones.
-
-    Args:
-        project (str): The GCP project ID.
-        db_name (str): The Firestore database name.
-        skip (set[str]): The collections to skip.
-
-    Returns:
-        tuple[int, int]: The total number of documents and the number of collections.
-    """
-    db = firestore.Client(project=project, database=db_name)
-    total = 0
-    col_count = 0
-    for c in db.collections():
-        if c.id in skip:
-            continue
-        result = c.count().get()
-        total += result[0][0].value
-        col_count += 1
-    return total, col_count
+def count_collection(client: firestore.Client, collection_id: str) -> int:
+    """Count documents in a single collection."""
+    result = client.collection(collection_id).count().get()
+    return result[0][0].value
 
 
 def main() -> int:
@@ -52,6 +37,7 @@ def main() -> int:
     parser.add_argument("--primary", required=True, help="Primary Firestore database name")
     parser.add_argument("--replica", required=True, help="Replica Firestore database name")
     parser.add_argument("--skip-collections", default="", help="Comma-separated collections to exclude from count")
+    parser.add_argument("--concurrency", type=int, default=20, help="Max parallel count() queries (default: 20)")
     args = parser.parse_args()
 
     skip = {META_COLLECTION}
@@ -59,39 +45,102 @@ def main() -> int:
         skip.update(c.strip() for c in args.skip_collections.split(",") if c.strip())
 
     print(f"\n{BOLD}Firestore Document Count Comparison{RESET}")
-    print(f"{DIM}Project:  {args.project}{RESET}")
-    print(f"{DIM}Primary:  {args.primary}{RESET}")
-    print(f"{DIM}Replica:  {args.replica}{RESET}")
+    print(f"{DIM}Project:     {args.project}{RESET}")
+    print(f"{DIM}Primary:     {args.primary}{RESET}")
+    print(f"{DIM}Replica:     {args.replica}{RESET}")
+    print(f"{DIM}Concurrency: {args.concurrency}{RESET}")
     if len(skip) > 1:
-        print(f"{DIM}Skipping: {', '.join(sorted(skip))}{RESET}")
+        print(f"{DIM}Skipping:    {', '.join(sorted(skip))}{RESET}")
     print()
 
-    print("  Counting primary...", end="", flush=True)
-    p_total, p_cols = count_all(args.project, args.primary, skip)
-    print(f" {p_cols} collections")
+    primary_client = firestore.Client(project=args.project, database=args.primary)
+    replica_client = firestore.Client(project=args.project, database=args.replica)
 
-    print("  Counting replica...", end="", flush=True)
-    r_total, r_cols = count_all(args.project, args.replica, skip)
-    print(f" {r_cols} collections")
+    print("  Enumerating collections...", flush=True)
+    primary_cols = [c.id for c in primary_client.collections() if c.id not in skip]
+    replica_cols = [c.id for c in replica_client.collections() if c.id not in skip]
+    all_cols = sorted(set(primary_cols) | set(replica_cols))
+
+    # Submit all count tasks into a bounded pool
+    primary_counts: dict[str, int] = {}
+    replica_counts: dict[str, int] = {}
+    errors: list[str] = []
+
+    with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+        future_to_key = {}
+        for col_id in all_cols:
+            if col_id in primary_cols:
+                f = pool.submit(count_collection, primary_client, col_id)
+                future_to_key[f] = ("primary", col_id)
+            if col_id in replica_cols:
+                f = pool.submit(count_collection, replica_client, col_id)
+                future_to_key[f] = ("replica", col_id)
+
+        done = 0
+        total_tasks = len(future_to_key)
+        for future in as_completed(future_to_key):
+            db_label, col_id = future_to_key[future]
+            done += 1
+            try:
+                count = future.result()
+                if db_label == "primary":
+                    primary_counts[col_id] = count
+                else:
+                    replica_counts[col_id] = count
+            except Exception as e:
+                errors.append(f"{db_label}/{col_id}: {e}")
+
+            if done % 10 == 0 or done == total_tasks:
+                print(f"\r  Progress: {done}/{total_tasks}", end="", flush=True)
 
     print()
-    print(f"  Primary: {BOLD}{p_total:,}{RESET} documents")
-    print(f"  Replica: {BOLD}{r_total:,}{RESET} documents")
+
+    p_total = sum(primary_counts.values())
+    r_total = sum(replica_counts.values())
+
+    print()
+    print(f"  Primary: {BOLD}{p_total:,}{RESET} documents ({len(primary_cols)} collections)")
+    print(f"  Replica: {BOLD}{r_total:,}{RESET} documents ({len(replica_cols)} collections)")
     print()
 
-    if p_total == r_total and p_cols == r_cols:
+    if errors:
+        print(f"  {RED}Errors ({len(errors)}):{RESET}")
+        for err in errors[:10]:
+            print(f"    {RED}{err}{RESET}")
+        print()
+
+    if p_total == r_total and set(primary_cols) == set(replica_cols):
         print(f"  {GREEN}{BOLD}✓ Counts match.{RESET}")
     else:
         diff = abs(p_total - r_total)
         print(f"  {RED}{BOLD}✗ Mismatch: {diff:,} document difference.{RESET}")
-        if p_cols != r_cols:
-            print(f"  {RED}  Collection count differs: primary={p_cols}, replica={r_cols}{RESET}")
+
+        only_primary = set(primary_cols) - set(replica_cols)
+        only_replica = set(replica_cols) - set(primary_cols)
+        if only_primary:
+            print(f"  {RED}  Only in primary: {', '.join(sorted(only_primary))}{RESET}")
+        if only_replica:
+            print(f"  {RED}  Only in replica: {', '.join(sorted(only_replica))}{RESET}")
+
+        # Show per-collection diff for mismatched collections
+        mismatched = []
+        for col_id in all_cols:
+            pc = primary_counts.get(col_id, 0)
+            rc = replica_counts.get(col_id, 0)
+            if pc != rc:
+                mismatched.append((col_id, pc, rc))
+        if mismatched:
+            print(f"\n  {BOLD}Per-collection differences:{RESET}")
+            for col_id, pc, rc in sorted(mismatched, key=lambda x: abs(x[1]-x[2]), reverse=True)[:20]:
+                indicator = "+" if rc > pc else "-"
+                print(f"    {col_id:<40} primary={pc:<8} replica={rc:<8} ({indicator}{abs(rc-pc)})")
+
         if diff <= 5:
-            print(f"  {DIM}Small differences (1-5 docs) are expected due to real-time writes")
-            print(f"  between counting the two databases. Try again later.{RESET}")
+            print(f"\n  {DIM}Small differences (1-5 docs) may be due to real-time writes")
+            print(f"  between counting the two databases.{RESET}")
 
     print()
-    return 0 if (p_total == r_total and p_cols == r_cols) else 1
+    return 0 if (p_total == r_total and set(primary_cols) == set(replica_cols)) else 1
 
 
 if __name__ == "__main__":
