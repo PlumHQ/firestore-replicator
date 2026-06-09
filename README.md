@@ -8,7 +8,7 @@ Read [SETUP](./SETUP.md) for the step-by-step guide to creating a fully-synced l
 
 ## Why?
 
-GCP limits native multi-region Firestore configurations to only the US and Europe regions (eur3, nam5, and nam7). For all other regions, you're restricted to point-in-time backups that take hours to restore, breaking the requirement of available backup replicas with zero data loss and near-zero downtime which is oftentimes required for disaster recovery compliance.
+GCP limits native multi-region Firestore configurations to only the US and Europe regions (eur3, nam5, and nam7). For all other regions, you're restricted to point-in-time backups that take hours to restore, breaking the requirement of available backup replicas with zero data loss and near-zero downtime, which is oftentimes required for disaster recovery compliance.
 
 ## How?
 

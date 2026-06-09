@@ -131,7 +131,10 @@ gcloud logging read \
 
 You should see `upsert path=...` lines as the replicator drains the queue.
 
-Once the replicator stops logging activity (queue drained), the replica is fully synced.
+> [!NOTE]
+> You might see error logs if you are using the replicator on a highly volatile database. These usually happen because of Firestore rejecting transactions during high contention. This is expected and will self-heal automatically once the rejected transactions are retried. We have the mechanism to handle transactional integrity so this is nothing to panic about.
+
+Once the replicator catches up and the queue backlog is drained, the replica is fully synced.
 
 ## Step 8: Verify sync
 
