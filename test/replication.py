@@ -1,8 +1,7 @@
 """
 End-to-end replication tests.
 
-It assumes credentials are set via GOOGLE_APPLICATION_CREDENTIALS env var
-or cached locally via gcloud auth application-default login.
+NOTE: Make sure credentials are set via GOOGLE_APPLICATION_CREDENTIALS env var or cached locally via `gcloud auth application-default login`.
 
 Usage:
     python3 replication.py --project <gcp-project> --primary <primary-db> --replica <replica-db>

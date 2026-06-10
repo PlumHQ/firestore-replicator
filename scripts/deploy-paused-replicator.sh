@@ -2,7 +2,7 @@
 # Deploy the replicator Cloud Function in a paused state.
 # Events queue in Pub/Sub while the replicator is paused.
 #
-# NOTE:Make sure you have an authenticated gcloud CLI on path.
+# NOTE: Make sure you have an authenticated gcloud CLI on path.
 #
 # Usage:
 #   deploy-paused-replicator.sh \

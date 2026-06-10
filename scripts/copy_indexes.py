@@ -1,7 +1,7 @@
 """
 Copy composite indexes and single-field exemptions from one Firestore database to another.
 
-It assumes you have an authenticated gcloud CLI on path.
+NOTE: Make sure you have an authenticated gcloud CLI on path.
 
 Usage:
     python3 copy_indexes.py --project <PROJECT> --source-db <SOURCE_DB> --dest-db <DEST_DB>

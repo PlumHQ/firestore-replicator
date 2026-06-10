@@ -1,8 +1,7 @@
 """
 Compare document counts between two Firestore databases, skipping internal collections.
 
-It assumes credentials are set via GOOGLE_APPLICATION_CREDENTIALS env var
-or cached locally via gcloud auth application-default login.
+NOTE: Make sure credentials are set via GOOGLE_APPLICATION_CREDENTIALS env var or cached locally via `gcloud auth application-default login`.
 
 Usage:
     python3 compare_doc_counts.py --project <PROJECT> --primary <PRIMARY_DB> --replica <REPLICA_DB>

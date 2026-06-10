@@ -1,7 +1,7 @@
 #!/bin/bash
 # Resume a paused replicator.
 #
-# NOTE:Make sure you have an authenticated gcloud CLI on path.
+# NOTE: Make sure you have an authenticated gcloud CLI on path.
 #
 # Usage:
 #   resume-paused-replicator.sh \
