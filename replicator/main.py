@@ -18,7 +18,7 @@ Env vars:
 """
 
 import os
-import base64
+import hashlib
 import logging
 from datetime import datetime
 import google.cloud.logging
@@ -58,7 +58,7 @@ def _meta_ref(doc_path: str) -> firestore.DocumentReference:
     Args:
         doc_path (str): The path to the document.
     """
-    doc_id = base64.urlsafe_b64encode(doc_path.encode()).decode()
+    doc_id = hashlib.sha256(doc_path.encode()).hexdigest()
     return _client().collection(_META_COLLECTION).document(doc_id)
 
 

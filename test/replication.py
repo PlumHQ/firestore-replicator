@@ -12,7 +12,7 @@ import argparse
 import sys
 import time
 import uuid
-import base64
+import hashlib
 from datetime import datetime, timezone
 from typing import Callable
 from google.cloud import firestore
@@ -602,7 +602,7 @@ def test_transaction_batch() -> tuple[TestResult, str]:
 
     timestamps = {}
     for doc_path in all_doc_paths:
-        meta_id = base64.urlsafe_b64encode(doc_path.encode()).decode()
+        meta_id = hashlib.sha256(doc_path.encode()).hexdigest()
         meta_snap = replica.collection(meta_collection).document(meta_id).get()
         if meta_snap.exists:
             ts = meta_snap.to_dict().get("latest_ts")
