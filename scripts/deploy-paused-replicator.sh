@@ -11,7 +11,8 @@
 #     --region <SOURCE_REGION> \
 #     --source-db <SOURCE_DB> \
 #     --replica-db <REPLICA_DB> \
-#     [--service-account <SA_EMAIL>]
+#     [--service-account <SA_EMAIL>] \
+#     [--dlq-max-attempts <N>]  # 5-100 (default: 100)
 
 set -euo pipefail
 
@@ -28,23 +29,28 @@ REGION=""
 SOURCE_DB=""
 REPLICA_DB=""
 SERVICE_ACCOUNT=""
+DLQ_MAX_ATTEMPTS=100
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --project)         PROJECT="$2"; shift 2;;
-    --function)        FUNCTION_NAME="$2"; shift 2;;
-    --region)          REGION="$2"; shift 2;;
-    --source-db)       SOURCE_DB="$2"; shift 2;;
-    --replica-db)      REPLICA_DB="$2"; shift 2;;
-    --service-account) SERVICE_ACCOUNT="$2"; shift 2;;
+    --project)          PROJECT="$2"; shift 2;;
+    --function)         FUNCTION_NAME="$2"; shift 2;;
+    --region)           REGION="$2"; shift 2;;
+    --source-db)        SOURCE_DB="$2"; shift 2;;
+    --replica-db)       REPLICA_DB="$2"; shift 2;;
+    --service-account)  SERVICE_ACCOUNT="$2"; shift 2;;
+    --dlq-max-attempts) DLQ_MAX_ATTEMPTS="$2"; shift 2;;
     *) echo "Unknown arg: $1"; exit 1;;
   esac
 done
 
 if [ -z "$PROJECT" ] || [ -z "$FUNCTION_NAME" ] || [ -z "$REGION" ] || [ -z "$SOURCE_DB" ] || [ -z "$REPLICA_DB" ]; then
-  echo "Usage: $0 --project <PROJECT> --function <NAME> --region <REGION> --source-db <DB> --replica-db <DB> [--service-account <SA>]"
+  echo "Usage: $0 --project <PROJECT> --function <NAME> --region <REGION> --source-db <DB> --replica-db <DB> [--service-account <SA>] [--dlq-max-attempts <N>]"
   exit 1
 fi
+
+DLQ_TOPIC="${FUNCTION_NAME}-dlq"
+DLQ_SUB="${FUNCTION_NAME}-dlq-sub"
 
 echo ""
 echo -e "${BOLD}Deploy Paused Replicator${RESET}"
@@ -54,6 +60,7 @@ echo -e "${DIM}Region:      ${REGION}${RESET}"
 echo -e "${DIM}Source DB:   ${SOURCE_DB}${RESET}"
 echo -e "${DIM}Replica DB:  ${REPLICA_DB}${RESET}"
 echo -e "${DIM}Service Acc: ${SERVICE_ACCOUNT:-"(default compute)"}${RESET}"
+echo -e "${DIM}DLQ:         ${DLQ_TOPIC} (max ${DLQ_MAX_ATTEMPTS} attempts)${RESET}"
 echo ""
 
 # Step 2a: Deploy the Cloud Function
@@ -106,12 +113,50 @@ echo "done"
 echo -e "${GREEN}  ✓ Replicator paused${RESET}"
 echo ""
 
-# Step 2c: Set 7-day message retention
-echo -e "${BOLD}[3/4] Setting 7-day message retention...${RESET}"
+# Step 2c: Configure subscription (retention + dead-letter queue)
+echo -e "${BOLD}[3/4] Configuring subscription...${RESET}"
+
 gcloud pubsub subscriptions update "$SUB" \
   --message-retention-duration=7d \
   --project="$PROJECT" 2>/dev/null
-echo -e "${GREEN}  ✓ Retention set to 7 days${RESET}"
+echo "  Retention set to 7 days"
+
+# Pub/Sub's own service agent does the dead-letter forwarding.
+# Ensure it exists and resolve its email to grant it access.
+gcloud beta services identity create \
+  --service=pubsub.googleapis.com --project="$PROJECT" >/dev/null 2>&1 || true
+PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format="value(projectNumber)")
+PUBSUB_SA="service-${PROJECT_NUMBER}@gcp-sa-pubsub.iam.gserviceaccount.com"
+
+if ! gcloud pubsub topics describe "$DLQ_TOPIC" --project="$PROJECT" >/dev/null 2>&1; then
+  gcloud pubsub topics create "$DLQ_TOPIC" --project="$PROJECT" >/dev/null
+  echo "  Created topic:        $DLQ_TOPIC"
+else
+  echo "  Topic exists:         $DLQ_TOPIC"
+fi
+
+if ! gcloud pubsub subscriptions describe "$DLQ_SUB" --project="$PROJECT" >/dev/null 2>&1; then
+  gcloud pubsub subscriptions create "$DLQ_SUB" \
+    --topic="$DLQ_TOPIC" --message-retention-duration=7d \
+    --project="$PROJECT" >/dev/null
+  echo "  Created subscription: $DLQ_SUB"
+else
+  echo "  Subscription exists:  $DLQ_SUB"
+fi
+
+gcloud pubsub topics add-iam-policy-binding "$DLQ_TOPIC" \
+  --member="serviceAccount:${PUBSUB_SA}" \
+  --role="roles/pubsub.publisher" --project="$PROJECT" >/dev/null
+gcloud pubsub subscriptions add-iam-policy-binding "$SUB" \
+  --member="serviceAccount:${PUBSUB_SA}" \
+  --role="roles/pubsub.subscriber" --project="$PROJECT" >/dev/null
+echo "  Granted service agent publisher (DLQ) + subscriber (source sub)"
+
+gcloud pubsub subscriptions update "$SUB" \
+  --dead-letter-topic="$DLQ_TOPIC" \
+  --max-delivery-attempts="$DLQ_MAX_ATTEMPTS" \
+  --project="$PROJECT" >/dev/null
+echo -e "${GREEN}  ✓ DLQ configured (max ${DLQ_MAX_ATTEMPTS} attempts)${RESET}"
 echo ""
 
 # Assertions
@@ -130,6 +175,12 @@ PUSH_CONFIG=$(gcloud pubsub subscriptions describe "$SUB" \
 
 RETENTION=$(gcloud pubsub subscriptions describe "$SUB" \
   --project="$PROJECT" --format="value(messageRetentionDuration)" 2>/dev/null)
+
+DLQ_TOPIC_SET=$(gcloud pubsub subscriptions describe "$SUB" \
+  --project="$PROJECT" --format="value(deadLetterPolicy.deadLetterTopic)" 2>/dev/null)
+
+DLQ_MAX_SET=$(gcloud pubsub subscriptions describe "$SUB" \
+  --project="$PROJECT" --format="value(deadLetterPolicy.maxDeliveryAttempts)" 2>/dev/null)
 
 FAILED=0
 
@@ -154,6 +205,22 @@ if [ "$RETENTION" == "604800s" ]; then
   echo -e "  ${GREEN}✓${RESET} Message retention = 7 days"
 else
   echo -e "  ${RED}✗${RESET} Message retention = ${RETENTION} (expected 604800s)"
+  FAILED=1
+fi
+
+# Assert the dead-letter policy is attached
+if [[ "$DLQ_TOPIC_SET" == *"/topics/${DLQ_TOPIC}" ]]; then
+  echo -e "  ${GREEN}✓${RESET} Dead-letter topic = ${DLQ_TOPIC}"
+else
+  echo -e "  ${RED}✗${RESET} Dead-letter topic = ${DLQ_TOPIC_SET:-"(unset)"} (expected .../topics/${DLQ_TOPIC})"
+  FAILED=1
+fi
+
+# Assert max delivery attempts matches the requested value
+if [ "$DLQ_MAX_SET" == "$DLQ_MAX_ATTEMPTS" ]; then
+  echo -e "  ${GREEN}✓${RESET} Max delivery attempts = ${DLQ_MAX_ATTEMPTS}"
+else
+  echo -e "  ${RED}✗${RESET} Max delivery attempts = ${DLQ_MAX_SET:-"(unset)"} (expected ${DLQ_MAX_ATTEMPTS})"
   FAILED=1
 fi
 

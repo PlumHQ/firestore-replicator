@@ -108,6 +108,9 @@ SCALING_MODE=$(gcloud run services describe "$FUNCTION_NAME" \
 PUSH_CONFIG=$(gcloud pubsub subscriptions describe "$SUB" \
   --project="$PROJECT" --format="value(pushConfig.pushEndpoint)" 2>/dev/null)
 
+DLQ_TOPIC_SET=$(gcloud pubsub subscriptions describe "$SUB" \
+  --project="$PROJECT" --format="value(deadLetterPolicy.deadLetterTopic)" 2>/dev/null)
+
 FAILED=0
 
 # Assert scaling is restored
@@ -123,6 +126,14 @@ if [ -n "$PUSH_CONFIG" ]; then
   echo -e "  ${GREEN}✓${RESET} Push endpoint active"
 else
   echo -e "  ${RED}✗${RESET} Push endpoint still empty"
+  FAILED=1
+fi
+
+# Assert the dead-letter policy survived
+if [ -n "$DLQ_TOPIC_SET" ]; then
+  echo -e "  ${GREEN}✓${RESET} Dead-letter policy intact (${DLQ_TOPIC_SET##*/})"
+else
+  echo -e "  ${RED}✗${RESET} Dead-letter policy missing on subscription (expected it to persist)"
   FAILED=1
 fi
 

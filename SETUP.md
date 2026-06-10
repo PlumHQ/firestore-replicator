@@ -51,6 +51,8 @@ The `--service-account` flag is optional. If omitted, the project's default comp
 - `roles/eventarc.eventReceiver`
 - `roles/run.invoker`
 
+You can optionally pass the `--dlq-max-attempts` flag to set the number of attempts on failed messages before it is dumped to the DLQ. See [Step 9](#step-9-monitoring) to understand what it is for.
+
 ## Step 3: Export the primary database
 
 ```bash
@@ -154,5 +156,35 @@ python3 scripts/compare_doc_counts.py --project $PROJECT_ID --primary $SOURCE_DB
 ```
 
 This script gives accurate results only when no writes are in progress, since the two databases are counted non-atomically. For high-churn databases, use the Pub/Sub subscription's `num_undelivered_messages` metric (should be 0) as the primary sync indicator instead.
+
+## Step 9: Monitoring
+
+Our replicator deployment script also provisions a dead-letter queue to store failed messages. Ideally this should **ALWAYS** be zero.
+
+- **Topic**: `${FUNCTION_NAME}-dlq`
+- **Subscription**: `${FUNCTION_NAME}-dlq-sub`
+
+You can plug it to your observability pipelines as needed.
+
+> [!NOTE]
+> By default, a message is declared as failed after `100` failed attempts. This is a very generous ceiling and can take hours before publishing it to the DLQ. If you want replication failures to surface much quicker, you would configure this via the `--dlq-max-attempts` flag in the deployment script in [Step 2](#step-2-deploy-the-replicator-in-paused-state). Keeping it much lower would increase the risk of valid messages being classified as a failed message just because it ended up facing errors due to downstream contention. Hence, it is recommended to keep it as generous as possible.
+
+Inspect dead-lettered messages (without acking, so they stay in the DLQ):
+
+```bash
+gcloud pubsub subscriptions pull ${FUNCTION_NAME}-dlq-sub \
+  --project=$PROJECT_ID --limit=10 --format=json
+```
+
+Each message carries the original Firestore event, so the diverged document path is recoverable for manual reconciliation.
+
+> [!IMPORTANT]
+> The DLQ subscription retains messages for at most **7 days**, and should be acted upon before it is lost forever.
+
+You can set up a metric based alert on the following PromQL metric to monitor failures:
+
+```promql
+pubsub_googleapis_com:subscription_num_undelivered_messages{subscription_id="${FUNCTION_NAME}-dlq-sub"} > 0
+```
 
 ---
