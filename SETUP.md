@@ -55,6 +55,15 @@ You can optionally pass the `--dlq-max-attempts` flag to set the number of attem
 
 ## Step 3: Export the primary database
 
+> [!IMPORTANT]
+> Wait for at least 2 minutes after deploying the paused replicator before you export your primary database. It takes up to 2 minutes before an Eventarc trigger is functional. Use the following command to check if the queue has started accumulating events:
+>
+> ```bash
+> ./scripts/check-queue.sh --project $PROJECT_ID --function $FUNCTION_NAME --region $SOURCE_REGION
+> ```
+>
+> If `num_undelivered_messages` is non-zero, you can start the export.
+
 ```bash
 gcloud firestore export \
   gs://YOUR_BUCKET/export-$(date -u '+%Y-%m-%dT%H%M%SZ') \
