@@ -89,9 +89,10 @@ echo ""
 # Step 2b: Pause
 echo -e "${BOLD}[2/4] Pausing replicator...${RESET}"
 
-TRIGGER_NAME=$(gcloud eventarc triggers list \
-  --location="$REGION" --project="$PROJECT" \
-  --filter="name:$FUNCTION_NAME" --format="value(name)")
+TRIGGER_FULL=$(gcloud functions describe "$FUNCTION_NAME" \
+  --region="$REGION" --project="$PROJECT" \
+  --format="value(eventTrigger.trigger)" 2>/dev/null)
+TRIGGER_NAME="${TRIGGER_FULL##*/}"
 
 SUB=$(gcloud eventarc triggers describe "$TRIGGER_NAME" \
   --location="$REGION" --project="$PROJECT" \
