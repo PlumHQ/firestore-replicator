@@ -15,6 +15,7 @@ Env vars:
     GCP_PROJECT        GCP project ID
     DEST_DB            Target Firestore database name
     SKIP_COLLECTIONS   Comma-separated collections to exclude (optional)
+    START_FROM_TS      ISO-8601 bootstrap cutoff gate timestamp (optional).
 """
 
 import os
@@ -40,6 +41,9 @@ _SKIP_COLLECTIONS = {_META_COLLECTION}
 _SKIP_COLLECTIONS.update(
     c.strip() for c in os.environ.get("SKIP_COLLECTIONS", "").split(",") if c.strip()
 )
+
+_START_FROM_RAW = os.environ.get("START_FROM_TS")
+_START_FROM_TS = datetime.fromisoformat(_START_FROM_RAW) if _START_FROM_RAW else None
 
 _dest: firestore.Client | None = None
 
@@ -130,6 +134,14 @@ def replicate(cloud_event: CloudEvent) -> None:
 
     resource = payload.value.name or payload.old_value.name
     doc_path = resource.split("/documents/", 1)[1]
+
+    # Bootstrap gate: drop events older than the cutoff by commit time.
+    # This sets the safe baseline that can be used to ensure that all
+    # source commits after this timestamp are available and wasn't lost
+    # due to out of order delivery before the trigger was set up.
+    if _START_FROM_TS is not None and commit_ts < _START_FROM_TS:
+        logging.debug("skip-pre-gate path=%s incoming=%s gate=%s", doc_path, commit_ts, _START_FROM_TS)
+        return
 
     skip, reason = _should_skip(doc_path)
     if skip:

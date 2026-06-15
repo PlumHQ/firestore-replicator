@@ -33,9 +33,6 @@ Use the helper script to create a database that inherits settings from the sourc
 
 ## Step 2: Deploy the replicator in paused state
 
-> [!IMPORTANT]
-> It is strongly advised to do this during low traffic as Eventarc events aren't guaranteed to be ordered during high contention, increasing the risk of missed out-of-order events at the point of trigger creation.
-
 Use the helper script to set this up:
 
 ```bash
@@ -56,16 +53,20 @@ The `--service-account` flag is optional. If omitted, the project's default comp
 
 You can optionally pass the `--dlq-max-attempts` flag to set the number of attempts on failed messages before it is dumped to the DLQ. See [Step 9](#step-9-monitoring) to understand what it is for.
 
-## Step 3: Export the primary database
-
-> [!IMPORTANT]
-> Wait for at least 2 minutes after deploying the paused replicator before you export your primary database. It takes up to 2 minutes before an Eventarc trigger is functional. Use the following command to check if the queue has started accumulating events:
->
+> [!TIP]
+> You can use the following command to check if the queue has started accumulating events:
+> 
 > ```bash
 > ./scripts/check-queue.sh --project $PROJECT_ID --function $FUNCTION_NAME --region $SOURCE_REGION
 > ```
 >
-> If `num_undelivered_messages` is non-zero, you can start the export.
+> If `num_undelivered_messages` is non-zero, queue has started accumulating the events.
+
+## Step 3: Export the primary database
+
+> [!IMPORTANT]
+> The deployment script you ran above would have printed the timestamp for which you need to strictly wait before you start the export.
+> This is to ensure you don't miss the baseline on top of which we would applying the queued events on. It is advised to give lenient margin even after the timestamp (2-5 minutes) so we are sure that we are not missing any events older than the baseline in our export.
 
 ```bash
 gcloud firestore export \

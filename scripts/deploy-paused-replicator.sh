@@ -52,6 +52,17 @@ fi
 DLQ_TOPIC="${FUNCTION_NAME}-dlq"
 DLQ_SUB="${FUNCTION_NAME}-dlq-sub"
 
+# Bootstrap gate (START_FROM_TS): the replicator skips source commits older than
+# this. Set a few minutes ahead of the trigger going live so out-of-order,
+# late-published pre-trigger writes are dropped.
+# WARNING: Uses system time which should be fine as we are setting a 10 minute buffer.
+GATE_BUFFER_MINUTES=10
+GATE_EPOCH=$(( $(date +%s) + GATE_BUFFER_MINUTES * 60 ))
+GATE_TS=$(date -u -r "$GATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+  || date -u -d "@$GATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)
+GATE_LOCAL=$(date -r "$GATE_EPOCH" "+%a %b %d %Y, %I:%M %p %Z" 2>/dev/null \
+  || date -d "@$GATE_EPOCH" "+%a %b %d %Y, %I:%M %p %Z")
+
 echo ""
 echo -e "${BOLD}Deploy Paused Replicator${RESET}"
 echo -e "${DIM}Project:     ${PROJECT}${RESET}"
@@ -61,6 +72,7 @@ echo -e "${DIM}Source DB:   ${SOURCE_DB}${RESET}"
 echo -e "${DIM}Replica DB:  ${REPLICA_DB}${RESET}"
 echo -e "${DIM}Service Acc: ${SERVICE_ACCOUNT:-"(default compute)"}${RESET}"
 echo -e "${DIM}DLQ:         ${DLQ_TOPIC} (max ${DLQ_MAX_ATTEMPTS} attempts)${RESET}"
+echo -e "${DIM}Gate:        START_FROM_TS=${GATE_TS} (now + ${GATE_BUFFER_MINUTES}m, UTC)${RESET}"
 echo ""
 
 # Step 2a: Deploy the Cloud Function
@@ -72,7 +84,7 @@ DEPLOY_CMD=(gcloud functions deploy "$FUNCTION_NAME"
   --trigger-event-filters="database=$SOURCE_DB"
   --trigger-event-filters-path-pattern="document=**"
   --trigger-location="$REGION"
-  --set-env-vars="^;;^GCP_PROJECT=${PROJECT};;DEST_DB=${REPLICA_DB}"
+  --set-env-vars="^;;^GCP_PROJECT=${PROJECT};;DEST_DB=${REPLICA_DB};;START_FROM_TS=${GATE_TS}"
   --memory=512Mi --timeout=60s --max-instances=100 --retry
   --project="$PROJECT"
 )
@@ -183,6 +195,10 @@ DLQ_TOPIC_SET=$(gcloud pubsub subscriptions describe "$SUB" \
 DLQ_MAX_SET=$(gcloud pubsub subscriptions describe "$SUB" \
   --project="$PROJECT" --format="value(deadLetterPolicy.maxDeliveryAttempts)" 2>/dev/null)
 
+GATE_SET=$(gcloud functions describe "$FUNCTION_NAME" \
+  --region="$REGION" --project="$PROJECT" \
+  --format="value(serviceConfig.environmentVariables.START_FROM_TS)" 2>/dev/null)
+
 FAILED=0
 
 # Assert manual scaling with 0 instances
@@ -225,10 +241,19 @@ else
   FAILED=1
 fi
 
+# Assert the bootstrap gate landed on the deployed function
+if [ "$GATE_SET" == "$GATE_TS" ]; then
+  echo -e "  ${GREEN}✓${RESET} Bootstrap gate START_FROM_TS = ${GATE_TS}"
+else
+  echo -e "  ${RED}✗${RESET} START_FROM_TS = ${GATE_SET:-"(unset)"} (expected ${GATE_TS})"
+  FAILED=1
+fi
+
 echo ""
 if [ $FAILED -eq 0 ]; then
   echo -e "${GREEN}${BOLD}All checks passed. Replicator is deployed and paused.${RESET}"
-  echo -e "${DIM}Events are now queuing in Pub/Sub. Proceed with database export.${RESET}"
+  echo -e "${DIM}Events are now queuing in Pub/Sub.${RESET}"
+  echo -e "${BOLD}IMPORTANT:${RESET} Start the database export after around 10 minutes. Strictly after ${BOLD}${GATE_LOCAL}${RESET} (${GATE_TS})."
 else
   echo -e "${RED}${BOLD}Some checks failed. Investigate before proceeding.${RESET}"
   exit 1
