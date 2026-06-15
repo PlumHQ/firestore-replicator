@@ -33,6 +33,9 @@ Use the helper script to create a database that inherits settings from the sourc
 
 ## Step 2: Deploy the replicator in paused state
 
+> [!IMPORTANT]
+> It is strongly advised to do this during low traffic as Eventarc events aren't guaranteed to be ordered during high contention, increasing the risk of missed out-of-order events at the point of trigger creation.
+
 Use the helper script to set this up:
 
 ```bash
