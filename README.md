@@ -1,6 +1,6 @@
 # Replicator for Firestore
 
-> CDC for Firestore enabling multi-region availability in unsupported regions.
+> CDC replication for Firestore enabling cross-region failover in unsupported regions.
 
 This repository provides a custom replicator for Firestore that is deployed as a cloud function, so you can have a fully synced read-replica in unsupported regions.
 

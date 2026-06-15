@@ -51,7 +51,7 @@ The `--service-account` flag is optional. If omitted, the project's default comp
 - `roles/eventarc.eventReceiver`
 - `roles/run.invoker`
 
-You can optionally pass the `--dlq-max-attempts` flag to set the number of attempts on failed messages before it is dumped to the DLQ. See [Step 9](#step-9-monitoring) to understand what it is for.
+You can optionally pass the `--dlq-max-attempts` flag to set the number of attempts on failed messages before it is dumped to the DLQ. See [Monitoring](#monitoring) to understand what it is for.
 
 > [!TIP]
 > You can use the following command to check if the queue has started accumulating events:
@@ -170,7 +170,7 @@ python3 scripts/compare_doc_counts.py --project $PROJECT_ID --primary $SOURCE_DB
 
 This script gives accurate results only when no writes are in progress, since the two databases are counted non-atomically. For high-churn databases, use the Pub/Sub subscription's `num_undelivered_messages` metric (should be 0) as the primary sync indicator instead.
 
-## Step 9: Monitoring
+## Monitoring
 
 Our replicator deployment script also provisions a dead-letter queue to store failed messages. Ideally this should **ALWAYS** be zero.
 
@@ -202,7 +202,23 @@ pubsub_googleapis_com:subscription_num_undelivered_messages{subscription_id="${F
 
 ## Cleanup
 
-Use the helper script to delete the replicator and its resources:
+The replicator maintains an internal Firestore collection on the replica database named `_replicator_metadata` which is an ever-growing collection of metadata around all documents ever touched by the replicator. This can grow large very fast. The metadata itself is very light and only stores two timestamps, but if you still wish to have cleanup mechanism, the replicator tags each metadata with an `expire_at` field, which by default is 30 days of inactivity on the document. You can attach a TTL policy on the replica to auto-clean these documents:
+
+```bash
+gcloud firestore fields ttls update expire_at \
+  --collection-group=_replicator_metadata \
+  --database=$REPLICA_DB \
+  --enable-ttl \
+  --project=$PROJECT_ID
+```
+
+Firestore lazily removes expired documents within 24-72 hours of their `expire_at`. Verify the policy is active:
+
+```bash
+gcloud firestore fields ttls list --database=$REPLICA_DB --project=$PROJECT_ID
+```
+
+To delete the replicator and its resources, use the helper script:
 
 ```bash
 ./scripts/delete-replicator.sh \

@@ -15,13 +15,14 @@ Env vars:
     GCP_PROJECT        GCP project ID
     DEST_DB            Target Firestore database name
     SKIP_COLLECTIONS   Comma-separated collections to exclude (optional)
-    START_FROM_TS      ISO-8601 bootstrap cutoff gate timestamp (optional).
+    METADATA_TTL_DAYS  Days until a dormant metadata doc's `expire_at` for TTL (optional, default 30)
+    START_FROM_TS      ISO-8601 bootstrap cutoff gate timestamp (optional)
 """
 
 import os
 import hashlib
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import google.cloud.logging
 import functions_framework
 from cloudevents.http import CloudEvent
@@ -36,6 +37,9 @@ DEST_DB     = os.environ["DEST_DB"]
 _DEST_DB_PREFIX = f"projects/{PROJECT_ID}/databases/{DEST_DB}"
 
 _META_COLLECTION = "_replicator_metadata"
+
+# NOTE: Make sure it exceeds Pub/Sub retention for safer TTL behavior.
+_METADATA_TTL_DAYS = int(os.environ.get("METADATA_TTL_DAYS", "30"))
 
 _SKIP_COLLECTIONS = {_META_COLLECTION}
 _SKIP_COLLECTIONS.update(
@@ -117,8 +121,14 @@ def _is_stale(txn: firestore.Transaction, doc_path: str, incoming_ts: datetime) 
     if meta_snap.exists:
         existing_ts = meta_snap.to_dict().get("latest_ts")
         if existing_ts and existing_ts > incoming_ts:
+            txn.update(m_ref, {
+                "expire_at": datetime.now(timezone.utc) + timedelta(days=_METADATA_TTL_DAYS),
+            })
             return True
-    txn.set(m_ref, {"latest_ts": incoming_ts})
+    txn.set(m_ref, {
+        "latest_ts": incoming_ts,
+        "expire_at": datetime.now(timezone.utc) + timedelta(days=_METADATA_TTL_DAYS),
+    })
     return False
 
 
@@ -129,16 +139,15 @@ def replicate(cloud_event: CloudEvent) -> None:
     payload = firestore_events.DocumentEventData()
     payload._pb.ParseFromString(cloud_event.data)
 
-    # NOTE: cloud_event["time"] was tested to match the commit timestamp of the DB operation
+    # WARNING: cloud_event["time"] was tested to match the commit timestamp of the DB operation, and isn't documented truth.
     commit_ts = datetime.fromisoformat(cloud_event["time"])
 
     resource = payload.value.name or payload.old_value.name
     doc_path = resource.split("/documents/", 1)[1]
 
     # Bootstrap gate: drop events older than the cutoff by commit time.
-    # This sets the safe baseline that can be used to ensure that all
-    # source commits after this timestamp are available and wasn't lost
-    # due to out of order delivery before the trigger was set up.
+    # This sets the safe baseline that can be used to ensure that all source commits after this timestamp are available
+    # and wasn't lost due to out of order delivery before the trigger was set up.
     if _START_FROM_TS is not None and commit_ts < _START_FROM_TS:
         logging.debug("skip-pre-gate path=%s incoming=%s gate=%s", doc_path, commit_ts, _START_FROM_TS)
         return
