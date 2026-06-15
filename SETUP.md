@@ -196,4 +196,17 @@ You can set up a metric based alert on the following PromQL metric to monitor fa
 pubsub_googleapis_com:subscription_num_undelivered_messages{subscription_id="${FUNCTION_NAME}-dlq-sub"} > 0
 ```
 
+## Cleanup
+
+Use the helper script to delete the replicator and its resources:
+
+```bash
+./scripts/delete-replicator.sh \
+  --project $PROJECT_ID \
+  --function $FUNCTION_NAME \
+  --region $SOURCE_REGION
+```
+
+This doesn't delete the replica database, you must manually do that yourself.
+
 ---
