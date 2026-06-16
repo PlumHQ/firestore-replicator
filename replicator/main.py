@@ -149,12 +149,12 @@ def replicate(cloud_event: CloudEvent) -> None:
     # This sets the safe baseline that can be used to ensure that all source commits after this timestamp are available
     # and wasn't lost due to out of order delivery before the trigger was set up.
     if _START_FROM_TS is not None and commit_ts < _START_FROM_TS:
-        logging.debug("skip-pre-gate path=%s incoming=%s gate=%s", doc_path, commit_ts, _START_FROM_TS)
+        logging.info("skip-pre-gate path=%s incoming=%s gate=%s", doc_path, commit_ts, _START_FROM_TS)
         return
 
     skip, reason = _should_skip(doc_path)
     if skip:
-        logging.debug("skip path=%s reason=%s", doc_path, reason)
+        logging.info("skip path=%s reason=%s", doc_path, reason)
         return
 
     # NOTE: `payload.value.*` is only populated for write operations, its absence indicates a delete operation.
@@ -163,7 +163,7 @@ def replicate(cloud_event: CloudEvent) -> None:
         @firestore.transactional
         def _txn_upsert(txn, doc_path, commit_ts, incoming_data):
             if _is_stale(txn, doc_path, commit_ts):
-                logging.debug("skip-stale-upsert path=%s incoming=%s", doc_path, commit_ts)
+                logging.info("skip-stale-upsert path=%s incoming=%s", doc_path, commit_ts)
                 return
             txn.set(_client().document(doc_path), incoming_data)
             logging.info("upsert path=%s", doc_path)
@@ -177,7 +177,7 @@ def replicate(cloud_event: CloudEvent) -> None:
         @firestore.transactional
         def _txn_delete(txn, doc_path, commit_ts):
             if _is_stale(txn, doc_path, commit_ts):
-                logging.debug("skip-stale-delete path=%s incoming=%s", doc_path, commit_ts)
+                logging.info("skip-stale-delete path=%s incoming=%s", doc_path, commit_ts)
                 return
             txn.delete(_client().document(doc_path))
             logging.info("delete path=%s", doc_path)
