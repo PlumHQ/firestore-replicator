@@ -144,7 +144,7 @@ gcloud logging read \
   --format="table(timestamp, textPayload)"
 ```
 
-You should see `upsert path=...` lines as the replicator drains the queue.
+You should see `upsert path=...` and other log lines as the replicator drains the queue.
 
 > [!NOTE]
 > You might see error logs if you are using the replicator on a highly volatile database. These usually happen because of Firestore rejecting transactions during high contention. This is expected and will self-heal automatically once the rejected transactions are retried. We have the mechanism to handle transactional integrity so this is nothing to panic about.

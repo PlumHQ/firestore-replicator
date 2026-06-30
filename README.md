@@ -1,8 +1,8 @@
 # Replicator for Firestore
 
-> CDC replication for Firestore enabling cross-region failover in unsupported regions.
+> CDC replication for Firestore enabling cross-region failover in unsupported multi-region locations.
 
-This repository provides a custom replicator for Firestore that is deployed as a cloud function, so you can have a fully synced read-replica in unsupported regions.
+This repository provides a custom replicator for Firestore that is deployed as a cloud function, so you can have a fully synced read-replica in regions not covered under multi-region locations.
 
 Read [SETUP](./SETUP.md) for the step-by-step guide to creating a fully-synced live replica.
 
@@ -33,3 +33,5 @@ flowchart LR
 ## Notes
 
 This currently only implements uni-directional replication, so the replica database should be treated as read-only. Bi-directional sync can be useful if you are looking for load-distribution or geographical proximity to clients. We will have to handle things like infinite loops and transactional collisions to achieve it, [create an issue](https://github.com/PlumHQ/firestore-replicator/issues/new) if you're interested in exploring this.
+
+You can still implement a simple proxy for distributing read-only operations to the replica, but you would have to make sure the replica is strictly treated as read-only. It is highly advised to enforce it via IAM deny policies (`datastore.entities.*`) and security rules to block write operations.
