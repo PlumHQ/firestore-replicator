@@ -94,9 +94,7 @@ if [[ "$PITR" == "POINT_IN_TIME_RECOVERY_ENABLED" ]]; then
   CREATE_CMD+=" --enable-pitr"
 fi
 
-eval "$CREATE_CMD" 2>&1
-
-if [[ $? -eq 0 ]]; then
+if eval "$CREATE_CMD" 2>&1; then
   echo -e "\n  ${GREEN}${BOLD}✓ Database '${NEW_DB}' created successfully in ${LOCATION}${RESET}"
 else
   echo -e "\n  ${RED}✗ Failed to create database${RESET}"

@@ -86,6 +86,7 @@ DEPLOY_CMD=(gcloud functions deploy "$FUNCTION_NAME"
   --trigger-location="$REGION"
   --set-env-vars="^;;^GCP_PROJECT=${PROJECT};;DEST_DB=${REPLICA_DB};;START_FROM_TS=${GATE_TS}"
   --memory=512Mi --timeout=60s --max-instances=100 --retry
+  --ingress-settings=internal-only
   --project="$PROJECT"
 )
 
@@ -253,6 +254,7 @@ echo ""
 if [ $FAILED -eq 0 ]; then
   echo -e "${GREEN}${BOLD}All checks passed. Replicator is deployed and paused.${RESET}"
   echo -e "${DIM}Events are now queuing in Pub/Sub.${RESET}"
+  echo ""
   echo -e "${BOLD}IMPORTANT:${RESET} Start the database export after around 10 minutes. Strictly after ${BOLD}${GATE_LOCAL}${RESET} (${GATE_TS})."
 else
   echo -e "${RED}${BOLD}Some checks failed. Investigate before proceeding.${RESET}"
