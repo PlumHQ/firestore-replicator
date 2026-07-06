@@ -16,6 +16,7 @@ Fill in these variables before we start running commands:
 | `REPLICA_REGION` | Region of the replica database | `asia-south2` |
 | `SOURCE_DB` | Primary Firestore database name | `(default)` |
 | `REPLICA_DB` | Replica Firestore database name | `default-replica` |
+| `SERVICE_ACCOUNT` | Service account for the replicator (optional, see [Step 2](#step-2-deploy-the-replicator-in-paused-state)) | `replicator@my-project.iam.gserviceaccount.com` |
 
 ---
 
@@ -165,7 +166,7 @@ python3 test/replication.py --project $PROJECT_ID --primary $SOURCE_DB --replica
 Once the queue is drained for the moment, you can compare document counts across all collections for a sanity check:
 
 ```bash
-python3 scripts/compare_doc_counts.py --project $PROJECT_ID --primary $SOURCE_DB --replica $REPLICA_DB
+python3 test/compare_doc_counts.py --project $PROJECT_ID --primary $SOURCE_DB --replica $REPLICA_DB
 ```
 
 This script gives accurate results only when no writes are in progress, since the two databases are counted non-atomically. For high-churn databases, use the Pub/Sub subscription's `num_undelivered_messages` metric (should be 0) as the primary sync indicator instead.
