@@ -12,23 +12,10 @@ GCP limits native multi-region Firestore configurations to only the US and Europ
 
 ## How?
 
-```mermaid
-flowchart LR
-    subgraph "Source Region"
-        DB1[(Primary DB)]
-    end
-
-    subgraph Replicator
-        Eventarc --> PS[Pub/Sub] --> CF[Cloud Function]
-    end
-
-    subgraph "Target Region"
-        DB2[(Replica DB)]
-    end
-
-    DB1 -->|written| Eventarc
-    CF -->|forward txn| DB2
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/replication-pipeline-dark.svg">
+  <img alt="Replication pipeline: writes to the primary database in the source region flow through Eventarc and Pub/Sub to a Cloud Function, which forwards each transaction to the replica database in the target region. Rejected writes are retried and events that can't be processed go to a dead-letter queue that raises an alert." src="./assets/replication-pipeline-light.svg">
+</picture>
 
 ## Notes
 
